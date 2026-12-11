@@ -1,7 +1,7 @@
 # Spec: cerberus — the outside-iris carrier for sensitive database sources (first build)
 
 - Frozen at: 2026-11-15
-- Spec version: v1.5
+- Spec version: v1.6
 - Source: PRD `sensitive-database-source` v4 (frozen 2026-11-15; v4 adds this carrier to the candidate
   list and changes nothing else; lives in the iris repository,
   `prds/sensitive-database-source.PRD.md`), projected from Brief `sensitive-database-source` v3 (same
@@ -71,6 +71,13 @@
   bytes and names the encoding; and in the four printing commands an unexpected exception is a refusal
   that names only its class (an interrupt and the hook excepted). No rule of the gate changes. Approval: the operator's merge of the pull request that
   carries this text.
+  v1.5 → v1.6 (2026-12-11), from fppfurtado/cerberus#7: psycopg/psycopg#1504 is fixed in `psycopg` 3.3.10
+  (measured on the fixture: without the text loader, the LATIN1 plan read fails on 3.3.9 and passes on
+  3.3.10), so the pin moves to 3.3.10 and the Tech choice no longer records a driver exception. Loading
+  `json`/`jsonb` as text stays, now as a stated choice: a value of either type is returned as the server's
+  text, the same in both output formats (parsed, it would print as nested objects in the JSON result and
+  as a Python repr in a table). The Result section states it; SP-T7 gains its test. No rule of the gate
+  or the hook changes. Approval: the operator's merge of the pull request that carries this text.
 - Branch taken (PRD v3 "Branches on J5 test 1"): test 1 ended without an answering verdict (attempt 1
   INCONCLUSIVE, attempt 2 HELD, attempt 3 designed and not funded; iris#34 comment of 2026-11-13) and no
   further test-1 budget is recorded, so the first build (PR1–PR6, PR8a, PR9–PR11, PR13) is entirely outside
@@ -189,6 +196,9 @@ allow_functions = ["schema.function", …]             # non-built-in functions 
  "resolved": [{"named": "t", "schema": "s", "relation": "t", "kind": "table"}],
  "columns": ["…"], "rows": [["…"]], "row_count": 0, "elapsed_ms": 0}
 ```
+
+A `json` or `jsonb` column (or a domain over one) is returned as the server's text, decoded in the
+connection's encoding, in both formats; in an array or a record of them, each element is (v1.6).
 
 **Refusal**: `{"refused": true, "rule": "<rule id>", "detail": "<what and how to proceed>", "guarantee":
 {…}}`, exit status 3. A refusal never contains a row value. `guarantee` is present on every refusal issued
@@ -404,9 +414,10 @@ rolled back, so no commit lands without its record and no refusal follows a comm
   unpinned-then-vanished parser release).
 - **`psycopg` 3 (binary) as the driver.** It encodes per the connection's client encoding (the recorded
   false zero came from a terminal/encoding mismatch in the direct client, S4 E1) and exposes the server's
-  cancel and timeout errors. Retrieved 2026-11-15: 3.3.9. One exception, measured in SP-T6 (v1.2): its
-  `json`/`jsonb` loader decodes as UTF-8 whatever the client encoding is, so cerberus loads both types as
-  text (fppfurtado/cerberus#7, reported upstream as psycopg/psycopg#1504).
+  cancel and timeout errors. Pinned: 3.3.10 (v1.6), the first release whose `json`/`jsonb` loader decodes
+  in the connection's encoding (psycopg/psycopg#1504; 3.3.9's decoded as UTF-8 whatever the client
+  encoding, measured in SP-T6, fppfurtado/cerberus#7). cerberus still loads both types as text, by choice
+  (Result).
 - **Server `statement_timeout` as the bound (PR5), not a client timer.** Measured 2026-11-12 (S4): killing a
   client leaves its backend and parallel worker running. A server-side bound holds even if cerberus dies.
 - **No pooling, one connection per invocation.** The job is keyed, occasional lookups (Brief F7). Connection
@@ -555,7 +566,9 @@ rolled back, so no commit lands without its record and no refusal follows a comm
   query <connection> <sql>` runs from a directory outside every repository, the system SHALL print the
   result object with rows and guarantee field and exit 0; a refusal SHALL print the refusal object and exit
   3"; "IF the connection is `writable`, THEN `query` SHALL refuse and name `run-script`"; `connections` lists
-  name, class and bound and no host credential — depends on: SP-T5, SP-T6
+  name, class and bound and no host credential; v1.6: "WHEN a query returns a `json` or `jsonb` value, the
+  system SHALL return the server's text of it in both formats" (test: a LATIN1 database, an accented value;
+arrays and records of them come as lists, as any array does) — depends on: SP-T5, SP-T6
 - SP-T8: `cerberus run-script` — implements PR10, PR4, PR5, PR6 — acceptance (EARS): "WHEN a script with an UPDATE and an
   embedded verification SELECT runs on a `writable` connection, the system SHALL return each statement's
   output and leave no committed change" (integration: a read before and after is equal); "WHEN a statement

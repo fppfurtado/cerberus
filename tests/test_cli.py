@@ -204,3 +204,21 @@ def test_a_character_the_client_encoding_cannot_carry_is_a_named_refusal(
     assert cli.main(["run-script", "lw", str(script), "--encoding", "cp1252"]) == 3
     out = capsys.readouterr().out
     assert json.loads(out)["rule"] == "encoding.unrepresentable" and "’" not in out
+
+
+def test_a_json_value_is_returned_as_the_servers_text_in_both_formats(
+    preconditions: Cluster, declare, capsys
+) -> None:
+    """Spec v1.6: json and jsonb come back as the server prints them, decoded in the connection's
+    encoding (a LATIN1 database), never parsed into objects or printed as a Python repr."""
+    from cerberus import cli
+
+    server = dataclasses.replace(preconditions.primary, dbname="latin1db")
+    declare("l", server, "client-requested", 'client_encoding = "LATIN1"')
+    sql = """select '{"w": "ação", "ok": true}'::jsonb as b, '{"w": "ação", "ok": true}'::json as j"""
+    assert cli.main(["query", "l", sql]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["rows"] == [['{"w": "ação", "ok": true}', '{"w": "ação", "ok": true}']]
+    assert cli.main(["query", "l", sql, "--format", "table"]) == 0
+    table = capsys.readouterr().out
+    assert '{"w": "ação", "ok": true}' in table and "True" not in table

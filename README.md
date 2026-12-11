@@ -3,7 +3,7 @@
 A guard between AI agents and confidential PostgreSQL databases.
 
 **Version 0.1.0.** The contract is [`specs/sensitive-database-source.spec.md`](specs/sensitive-database-source.spec.md)
-(v1.5); where this README and the Spec differ, the Spec wins. Changes: [`CHANGELOG.md`](CHANGELOG.md).
+(v1.6); where this README and the Spec differ, the Spec wins. Changes: [`CHANGELOG.md`](CHANGELOG.md).
 
 ## What it is
 
@@ -104,8 +104,8 @@ policy pass. It prints:
  "columns": ["id", "name"], "rows": [[1, "…"]], "row_count": 1, "elapsed_ms": 12}
 ```
 
-`resolved` names the schema each relation resolved to under the search path. `--format table` prints the
-rows for a person. A server error shows its SQLSTATE and first line; `--verbose-errors` shows the full
+`resolved` names the schema each relation resolved to under the search path. A `json` or `jsonb` column is
+returned as the server's text (in an array, each element is). `--format table` prints the rows for a person. A server error shows its SQLSTATE and first line; `--verbose-errors` shows the full
 message, which can quote a value.
 
 ### `cerberus run-script <connection> <file> [--encoding NAME] [--commit] [--verbose-errors]`

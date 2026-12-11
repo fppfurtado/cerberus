@@ -9,7 +9,7 @@ authors = [{ name = "Fernando Furtado" }]
 requires-python = ">=3.12"
 dependencies = [
     "pglast==8.8",
-    "psycopg[binary]==3.3.9",
+    "psycopg[binary]==3.3.10",
 ]
 
 [project.scripts]
