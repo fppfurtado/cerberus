@@ -4,6 +4,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 [Semantic Versioning](https://semver.org/). The contract each version builds is
 [`specs/sensitive-database-source.spec.md`](specs/sensitive-database-source.spec.md).
 
+## [Unreleased]
+
+### Changed
+
+- `psycopg` pinned to 3.3.10, which decodes `json`/`jsonb` in the connection's encoding
+  (psycopg/psycopg#1504, #7). cerberus keeps returning a value of either type as the server's text, now a
+  stated choice (Spec v1.6) with its own test; the output does not change.
+
 ## [0.1.0] - 2026-11-19
 
 The first release: the first build of the `sensitive-database-source` Spec (v1.5), deployed and replayed

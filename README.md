@@ -104,8 +104,8 @@ policy pass. It prints:
  "columns": ["id", "name"], "rows": [[1, "…"]], "row_count": 1, "elapsed_ms": 12}
 ```
 
-`resolved` names the schema each relation resolved to under the search path. `--format table` prints the
-rows for a person. A server error shows its SQLSTATE and first line; `--verbose-errors` shows the full
+`resolved` names the schema each relation resolved to under the search path. A `json` or `jsonb` value is
+returned as the server's text. `--format table` prints the rows for a person. A server error shows its SQLSTATE and first line; `--verbose-errors` shows the full
 message, which can quote a value.
 
 ### `cerberus run-script <connection> <file> [--encoding NAME] [--commit] [--verbose-errors]`

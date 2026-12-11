@@ -52,8 +52,9 @@ def open_connection(conn: Connection) -> psycopg.Connection:
         text = str(exc).strip()
         first_line = text.splitlines()[0] if text else type(exc).__name__
         raise Refusal("connection.failed", f"connection {conn.name!r}: {first_line}") from None
-    # psycopg's JSON loader decodes as UTF-8 whatever the client encoding is; load JSON as text,
-    # which is decoded in the connection's encoding.
+    # A json/jsonb value is returned as the server's text (Spec v1.6), the same in both output formats:
+    # parsed, it would print as nested objects in JSON and as a Python repr in a table. Text is also
+    # decoded in the connection's encoding, which psycopg's own JSON loader did not do before 3.3.10.
     for json_type in ("json", "jsonb"):
         db.adapters.register_loader(json_type, TextLoader)
     return db
