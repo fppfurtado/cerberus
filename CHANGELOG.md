@@ -8,9 +8,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ### Changed
 
+- Configuration: an unknown key in `connections.toml` (top level, connection or `policy`) is refused as
+  `config.invalid`, naming it; a misspelled policy key no longer turns the policy off (#15).
+  `client_encoding` `SQL_ASCII` or `auto` is refused, and so is a connection that is not a table or a file
+  that is not UTF-8. The `passfile`/`deny_paths` messages now say a bare `~` is
+  accepted, as it always was.
+- Hook: an event it cannot read, or a failure inside it, is denied for a tool it serves and answers
+  nothing otherwise, never with a traceback; a `Read`/`Edit` whose path is not a string was let through
+  before (#16).
+- Hook: a denial says what matched, the connection's host or the `hook_match` string, or the protected
+  path the command names (#19).
 - `psycopg` pinned to 3.3.10, which decodes `json`/`jsonb` in the connection's encoding
   (psycopg/psycopg#1504, #7). cerberus keeps returning a value of either type as the server's text, now a
   stated choice (Spec v1.6) with its own test; the output does not change.
+
+### Added
+
+- `doctor` lists bare `hook_match` names of a path the hook already protects
+  (`hook_match_naming_protected_paths`), which deny every command that merely mentions the name (#19).
 
 ## [0.1.0] - 2026-11-19
 

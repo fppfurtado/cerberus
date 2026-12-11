@@ -323,3 +323,97 @@ def test_doctor_is_not_clean_when_a_declared_holder_is_missing(
     assert code == 1
     assert report["other_holders"][0]["exists"] is False
     assert report["other_holders"][0]["problems"][0].startswith("missing")
+
+
+# --- Spec v1.7: unknown keys and SQL_ASCII are invalid; doctor reports hook_match naming a holder ---
+
+BASE = """
+[connection.x]
+host = "h.example.invalid"
+port = 5432
+dbname = "d"
+user = "u"
+class = "server-enforced"
+"""
+
+
+@pytest.mark.parametrize(
+    ("body", "named"),
+    [
+        (BASE + 'hook_mach = ["x"]\n', "hook_mach"),
+        (BASE + '[connection.x.policy]\ndeny_relation = ["s.t"]\n', "deny_relation"),
+        (BASE + '[connection.x.policy.column]\n"s.t" = ["a"]\n', "column"),
+        (BASE + '[conection.y]\nhost = "h"\n', "conection"),
+    ],
+    ids=["connection-key", "policy-key", "policy-columns-table", "top-level-table"],
+)
+def test_an_unknown_key_makes_the_declaration_invalid_and_is_named(home: Path, body: str, named: str) -> None:
+    write_connections(home, body)
+    with pytest.raises(Refusal) as exc:
+        config.load_all()
+    assert exc.value.rule == "config.invalid" and repr(named) in exc.value.detail
+
+
+def test_every_known_key_is_accepted(home: Path) -> None:
+    write_connections(home, BASE + """timeout_ms = 1000
+client_encoding = "LATIN1"
+search_path = ["app"]
+passfile = "~/p"
+hook_match = ["w "]
+deny_paths = ["~/h"]
+[connection.x.policy]
+allow_functions = ["s.f"]
+deny_relations = ["s.r"]
+[connection.x.policy.columns]
+"s.t" = ["a"]
+""")
+    assert config.load("x").columns == {"s.t": frozenset({"a"})}
+
+
+@pytest.mark.parametrize("encoding", ["SQL_ASCII", "sql_ascii", "SQL-ASCII", "SqlAscii", "auto", "AUTO"])
+def test_sql_ascii_is_refused_as_a_client_encoding(home: Path, encoding: str) -> None:
+    write_connections(home, BASE + f'client_encoding = "{encoding}"\n')
+    with pytest.raises(Refusal) as exc:
+        config.load_all()
+    assert exc.value.rule == "config.invalid" and "SQL_ASCII or auto" in exc.value.detail
+
+
+@pytest.mark.parametrize(
+    "body",
+    ['[[connection.x]]\nhost = "h"\n', 'connection.x = 5\n', '[connection]\nx = 1\n'],
+    ids=["array-of-tables", "integer", "scalar-in-connection"],
+)
+def test_a_connection_that_is_not_a_table_is_invalid(home: Path, body: str) -> None:
+    write_connections(home, body)
+    with pytest.raises(Refusal) as exc:
+        config.load_all()
+    assert exc.value.rule == "config.invalid"
+
+
+def test_a_connections_file_not_in_utf8_is_invalid(home: Path) -> None:
+    (home / ".config" / "cerberus" / "connections.toml").write_bytes(BASE.encode() + b"# caf\xe9\n")
+    with pytest.raises(Refusal) as exc:
+        config.load_all()
+    assert exc.value.rule == "config.invalid" and "UTF-8" in exc.value.detail
+
+
+def test_doctor_reports_a_hook_match_string_that_names_a_protected_path_and_stays_clean(
+    home: Path, cluster: Cluster, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_secret_file(home / ".config" / "cerberus" / "pgpass", [pass_line(cluster)])
+    holder_dir = home / ".config" / "vendor-scripts"
+    write_secret_file(holder_dir / "network.env", ["PW=x"])
+    os.chmod(holder_dir, 0o700)
+    cred = home / ".config" / "tool" / "tool.cred"
+    write_secret_file(cred, ["x"])
+    declare_primary(home, cluster)
+    path = home / ".config" / "cerberus" / "connections.toml"
+    path.write_text(path.read_text().replace("[connection.synth]", (
+        '[connection.synth]\nhook_match = ["run-vendor-scripts ", "network.env", "tool.cred", '
+        f'".config/vendor-scripts", "unrelated-name", "env", "ork.env", "pass"]\n'
+        f'deny_paths = ["{holder_dir}", "{cred}"]'), 1))
+    register_hook(home)
+    code, report, raw = run_doctor(capsys)
+    assert code == 0 and report["clean"] is True, raw
+    flagged = {(f["string"], f["path"]) for f in report["hook_match_naming_protected_paths"]}
+    assert flagged == {("network.env", str(holder_dir / "network.env")), ("tool.cred", str(cred))}

@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from cerberus import registration
-from cerberus.config import Connection, load_all
+from cerberus.config import Connection, default_passfile, load_all
 from cerberus.refusal import Refusal
 
 
@@ -114,6 +114,36 @@ def _holder(connection: str, path: Path) -> dict[str, object]:
     return entry
 
 
+def _hook_match_naming_protected_paths(connections) -> list[dict[str, str]]:
+    """Bare ``hook_match`` names (no ``/``) of a path the hook already protects (Spec v1.7): the last
+    component of a protected path or of a file under a protected directory. Reported, not unclean: the
+    path rule covers the holder at word boundaries, while a substring denies every command that merely
+    mentions the name. A string with a ``/`` is left alone: it can catch a spelling the path rule does
+    not see (a path relative to the home directory)."""
+    protected = [default_passfile()]
+    for conn in connections.values():
+        protected.append(conn.passfile)
+        protected.extend(conn.deny_paths)
+    named: list[tuple[str, Path]] = []
+    for path in protected:
+        named.append((path.name, path))
+        if path.is_dir():
+            try:
+                named.extend((child.name, child) for child in path.rglob("*") if child.is_file())
+            except OSError:
+                pass
+    found = []
+    for conn in connections.values():
+        for string in conn.hook_match:
+            text = string.strip()
+            if not text or "/" in text:
+                continue
+            hit = next((p for name, p in named if text == name), None)
+            if hit is not None:
+                found.append({"connection": conn.name, "string": string, "path": str(hit)})
+    return found
+
+
 def doctor() -> dict[str, object]:
     """Custody report. Prints no secret: passwords are compared in memory only."""
     connections = load_all()
@@ -153,4 +183,5 @@ def doctor() -> dict[str, object]:
         "pgpass_hosts_sharing_custody_password": sharing,
         "other_holders": holders,
         "hook": hook,
+        "hook_match_naming_protected_paths": _hook_match_naming_protected_paths(connections),
     }

@@ -16,6 +16,23 @@ from cerberus.refusal import Refusal
 CLASSES = ("server-enforced", "client-requested", "writable")
 DEFAULT_TIMEOUT_MS = 30000
 DEFAULT_ENCODING = "UTF8"
+# The keys a declaration may hold (Spec v1.7): any other key is a typo the policy would silently lose.
+TOP_KEYS = frozenset({"connection"})
+CONNECTION_KEYS = frozenset({"host", "port", "dbname", "user", "class", "timeout_ms", "client_encoding",
+                             "search_path", "passfile", "hook_match", "deny_paths", "policy"})
+POLICY_KEYS = frozenset({"allow_functions", "deny_relations", "columns"})
+
+
+def _unknown(keys, known: frozenset[str], where: str) -> None:
+    extra = sorted(str(k) for k in keys if k not in known)
+    if extra:
+        raise Refusal("config.invalid", f"{where}: unknown key {extra[0]!r} "
+                      f"(known: {', '.join(sorted(known))})")
+
+
+def _is_sql_ascii(encoding: str) -> bool:
+    """PostgreSQL reads an encoding name ignoring case and punctuation (``sql_ascii``, ``SQL-ASCII``)."""
+    return "".join(ch for ch in encoding.lower() if ch.isalnum()) == "sqlascii"
 
 
 def config_dir() -> Path:
@@ -68,6 +85,8 @@ def _load_raw() -> dict:
         ) from None
     except tomllib.TOMLDecodeError as exc:
         raise Refusal("config.invalid", f"the connections file is not valid TOML: {exc}") from None
+    except UnicodeDecodeError:
+        raise Refusal("config.invalid", "the connections file is not UTF-8 text") from None
 
 
 def _parse(name: str, raw: dict) -> Connection:
@@ -77,6 +96,9 @@ def _parse(name: str, raw: dict) -> Connection:
             raise Refusal("config.invalid", f"connection {name!r}: '{key}' must be a {kind.__name__}")
         return value
 
+    if not isinstance(raw, dict):
+        raise Refusal("config.invalid", f"connection {name!r} must be one [connection.{name}] table")
+    _unknown(raw, CONNECTION_KEYS, f"connection {name!r}")
     cls = need("class", str)
     if cls not in CLASSES:
         raise Refusal(
@@ -88,6 +110,13 @@ def _parse(name: str, raw: dict) -> Connection:
     encoding = raw.get("client_encoding", DEFAULT_ENCODING)
     if not isinstance(encoding, str):
         raise Refusal("config.invalid", f"connection {name!r}: 'client_encoding' must be a str")
+    if _is_sql_ascii(encoding) or encoding.strip().lower() == "auto":
+        raise Refusal(
+            "config.invalid",
+            f"connection {name!r}: 'client_encoding' may not be SQL_ASCII or auto: cerberus reads every "
+            "value and catalog name as text decoded in an encoding the declaration names, whatever the "
+            "caller's locale",
+        )
     search_path = raw.get("search_path")
     if search_path is not None:
         if not isinstance(search_path, list) or not all(isinstance(s, str) for s in search_path):
@@ -95,7 +124,7 @@ def _parse(name: str, raw: dict) -> Connection:
         search_path = tuple(search_path)
     passfile = raw.get("passfile")
     if passfile is not None and not (isinstance(passfile, str) and is_anchored(passfile)):
-        raise Refusal("config.invalid", f"connection {name!r}: 'passfile' must be an absolute or ~/ path")
+        raise Refusal("config.invalid", f"connection {name!r}: 'passfile' must be an absolute path or start with ~")
     hook_match = raw.get("hook_match", [])
     if not isinstance(hook_match, list) or not all(isinstance(m, str) and m for m in hook_match):
         raise Refusal("config.invalid", f"connection {name!r}: 'hook_match' must be a list of str")
@@ -105,11 +134,12 @@ def _parse(name: str, raw: dict) -> Connection:
     ):
         raise Refusal(
             "config.invalid",
-            f"connection {name!r}: 'deny_paths' must be a list of absolute or ~/ paths",
+            f"connection {name!r}: 'deny_paths' must be a list of absolute paths or paths starting with ~",
         )
     policy = raw.get("policy", {})
     if not isinstance(policy, dict):
         raise Refusal("config.invalid", f"connection {name!r}: 'policy' must be a table")
+    _unknown(policy, POLICY_KEYS, f"connection {name!r}, [policy]")
     allow = policy.get("allow_functions", [])
     if not isinstance(allow, list) or not all(isinstance(f, str) and "." in f for f in allow):
         raise Refusal(
@@ -150,14 +180,33 @@ def _parse(name: str, raw: dict) -> Connection:
     )
 
 
-def load_raw_connections() -> dict:
-    """The ``[connection.NAME]`` tables as parsed TOML, unvalidated (the hook's fallback)."""
+def load_raw_connections() -> list[tuple[str, dict]]:
+    """Every table a connection could be read from, as parsed TOML, unvalidated (the hook's fallback):
+    ``[connection.NAME]``, each table of ``[[connection.NAME]]``, and each table of a ``connection``
+    array, named by its index (Spec v1.7: an invalid file still protects every string it shows)."""
     raw = _load_raw().get("connection", {})
-    return raw if isinstance(raw, dict) else {}
+    if isinstance(raw, list):
+        raw = {f"connection[{i}]": body for i, body in enumerate(raw)}  # each item read as below
+    if not isinstance(raw, dict):
+        return []
+    found: list[tuple[str, dict]] = []
+
+    def take(name: str, value: object, depth: int = 0) -> None:
+        if isinstance(value, dict):
+            found.append((name, value))
+        elif isinstance(value, list) and depth < 32:
+            for item in value:
+                take(name, item, depth + 1)
+
+    for name, body in raw.items():
+        take(str(name), body)
+    return found
 
 
 def load_all() -> dict[str, Connection]:
-    raw = _load_raw().get("connection", {})
+    document = _load_raw()
+    _unknown(document, TOP_KEYS, "the connections file")
+    raw = document.get("connection", {})
     if not isinstance(raw, dict):
         raise Refusal("config.invalid", "the connections file must hold [connection.NAME] tables")
     return {name: _parse(name, body) for name, body in raw.items()}
