@@ -109,7 +109,8 @@
   was wrong, against the v1.3 text that `doctor` names the error (reproduced). (2) A process with neither
   `XDG_CONFIG_HOME` nor a home directory it can determine (no `HOME`, no passwd entry) has no
   configuration directory: a command refuses with `config.missing` saying so, and a `passfile` or
-  `deny_paths` entry starting with `~` is `config.invalid`, naming it. (3) Hook: with no home directory it
+  `deny_paths` entry starting with `~` is `config.invalid`, naming it. A configuration directory that is a
+  file holds no connections file: `config.missing`. (3) Hook: with no home directory it
   protects what it can still locate and spells no path through `~` or `$HOME`; a path it is given with
   `~` stays a literal name. v1.7 denied every call to a served tool in that process, a `Bash` call
   even with `XDG_CONFIG_HOME` set (reproduced: the home lookup sat outside the hook's handling, in the
@@ -347,7 +348,7 @@ rolled back, so no commit lands without its record and no refusal follows a comm
   hook exits 0 and prints no traceback.
   **Protected paths (v1.3).** The set is: each declared connection's password file and each entry of its
   `deny_paths` (the other holders of that connection's password: a file, or a directory, every file under
-  which counts), plus the default password file path always (`pgpass` in the configuration directory,
+  which counts), plus the default password file path whenever there is a configuration directory (v1.8; see No home directory below) (`pgpass` in the configuration directory,
   `$XDG_CONFIG_HOME/cerberus/`, or `~/.config/cerberus/` when the variable is unset in the hook's
   process). A `passfile` or `deny_paths` entry must be absolute or start with `~`, else the declaration is
   `config.invalid`. The connections file is not protected: it holds no password, and `cerberus
@@ -705,7 +706,7 @@ arrays and records of them come as lists, as any array does) — depends on: SP-
   answer deny"; "WHEN a failed-tool event's output shows an authentication failure naming a declared host
   (the case of a script FILE that holds the host, which the pre-tool match cannot see), the system SHALL
   add the pointer as context"; "IF the connections file is missing, unreadable or not TOML, THEN the hook
-  SHALL exit 0 and its only denial SHALL be of the default password file path"; "IF the connections file
+  SHALL exit 0 and its only denial SHALL be of the default password file path (none, v1.8, when there is no configuration directory)"; "IF the connections file
   parses but holds an invalid declaration, THEN the hook SHALL still deny on every string it can read as
   stated, a host denial saying the file is invalid"; "WHEN an event matches none of the clauses above (a
   command naming no declared connection and no protected path; a `Grep` over a directory that holds no

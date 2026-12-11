@@ -16,7 +16,7 @@ https://code.claude.com/docs/en/hooks, read 2026-11-15 and 2026-11-19):
   context.
 
 Protected paths (Spec v1.3): each connection's password file and ``deny_paths`` entries, plus the
-default password file path always. A missing, unreadable or non-TOML connections file leaves only the
+default password file path whenever there is a configuration directory (Spec v1.8). A missing, unreadable or non-TOML connections file leaves only the
 default path protected; a TOML file with an invalid declaration still protects every string the hook
 can read from it. With no home directory (Spec v1.8), the hook protects what it can still locate and spells
 no path through ``~``. Anything the rules above do not select passes untouched.

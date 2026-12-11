@@ -53,11 +53,13 @@ def expand(path: str | Path) -> Path | None:
 
 
 def config_dir() -> Path:
-    base = os.environ.get("XDG_CONFIG_HOME") or (str(h / ".config") if (h := home()) else None)
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    base = xdg or (str(h / ".config") if (h := home()) else None)
     path = expand(base) if base else None
     if path is None:
-        raise Refusal("config.missing", "no configuration directory: XDG_CONFIG_HOME is unset and the home "
-                      "directory cannot be determined")
+        why = ("XDG_CONFIG_HOME starts with ~" if xdg else "XDG_CONFIG_HOME is unset")
+        raise Refusal("config.missing", f"no configuration directory: {why} and the home directory cannot "
+                      "be determined")
     return path / "cerberus"
 
 
@@ -98,7 +100,7 @@ def _load_raw() -> dict:
     try:
         with path.open("rb") as fh:
             return tomllib.load(fh)
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):  # no file there: a path component is not a directory
         raise Refusal(
             "config.missing",
             "no connections file in the private configuration directory "

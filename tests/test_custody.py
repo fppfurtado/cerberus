@@ -477,3 +477,24 @@ def test_with_no_home_a_tilde_path_is_invalid_and_an_absolute_one_is_read(
     (conn,) = config.load_all().values()
     assert conn.deny_paths == (home / "tools" / "x.env",)
     assert conn.passfile == home / ".config" / "cerberus" / "pgpass"
+
+
+def test_a_configuration_directory_that_is_a_file_holds_no_connections_file(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = home / ".config" / "cerberus"
+    cfg.rmdir()
+    cfg.write_text("")
+    with pytest.raises(Refusal) as exc:
+        config.load_all()
+    assert exc.value.rule == "config.missing"
+
+
+def test_with_no_home_a_tilde_xdg_config_home_is_named_as_the_cause(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _no_home(monkeypatch)
+    monkeypatch.setenv("XDG_CONFIG_HOME", "~/cfg")
+    with pytest.raises(Refusal) as exc:
+        config.load_all()
+    assert exc.value.rule == "config.missing" and "XDG_CONFIG_HOME starts with ~" in exc.value.detail
