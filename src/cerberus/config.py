@@ -186,13 +186,20 @@ def load_raw_connections() -> list[tuple[str, dict]]:
     array, named by its index (Spec v1.7: an invalid file still protects every string it shows)."""
     raw = _load_raw().get("connection", {})
     if isinstance(raw, list):
-        raw = {f"connection[{i}]": body for i, body in enumerate(raw)}
+        raw = {f"connection[{i}]": body for i, body in enumerate(raw)}  # each item read as below
     if not isinstance(raw, dict):
         return []
     found: list[tuple[str, dict]] = []
+
+    def take(name: str, value: object, depth: int = 0) -> None:
+        if isinstance(value, dict):
+            found.append((name, value))
+        elif isinstance(value, list) and depth < 32:
+            for item in value:
+                take(name, item, depth + 1)
+
     for name, body in raw.items():
-        bodies = body if isinstance(body, list) else [body]
-        found.extend((str(name), b) for b in bodies if isinstance(b, dict))
+        take(str(name), body)
     return found
 
 

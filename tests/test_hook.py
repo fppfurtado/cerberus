@@ -465,3 +465,12 @@ def test_a_connection_in_an_array_still_has_its_strings_protected(home, shape) -
     denial(hook(pre_bash("run alias-x"))[1])
     denial(hook(pre_file("Read", str(home / "tools" / "wrapper.env")))[1])
     assert hook(pre_bash("ls")) == (0, None)
+
+
+def test_a_connection_table_nested_in_arrays_still_has_its_strings_protected(home) -> None:
+    (home / ".config" / "cerberus" / "connections.toml").write_text(
+        f'connection.a = [1, {{ host = "h1.example.invalid" }}, [{{ host = "{HOST}" }}]]\n')
+    assert "invalid" in denial(hook(pre_bash(f"psql -h {HOST}"))[1])
+    denial(hook(pre_bash("psql -h h1.example.invalid"))[1])
+    (home / ".config" / "cerberus" / "connections.toml").write_text(f'connection = [[[{{ host = "{HOST}" }}]]]\n')
+    denial(hook(pre_bash(f"psql -h {HOST}"))[1])
