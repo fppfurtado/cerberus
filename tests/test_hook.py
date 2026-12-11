@@ -317,3 +317,115 @@ port = "not-a-number"
     error = f'connection to server at "{HOST}" failed: fe_sendauth: no password supplied'
     out = hook(failed_bash("python3 report.py", error))[1]["hookSpecificOutput"]
     assert "'replica'" in out["additionalContext"] and "invalid" in out["additionalContext"]
+
+
+# --- Spec v1.7: the denial names what matched; an unreadable event fails closed on a served tool ---
+
+
+def test_a_denial_names_the_hook_match_string_or_the_host_that_matched(home) -> None:
+    reason = denial(hook(pre_bash("psql service=inventory-replica-alias"))[1])
+    assert "matched: 'inventory-replica-alias', one of its hook_match strings" in reason
+    reason = denial(hook(pre_bash(f"psql -h {HOST}"))[1])
+    assert "matched: its host" in reason and HOST not in reason.split("matched:")[1]
+
+
+def test_a_path_denial_names_the_protected_path(home) -> None:
+    reason = denial(hook(pre_bash("cat ~/tools/wrapper.env"))[1])
+    assert str(home / "tools" / "wrapper.env") in reason
+
+
+def test_a_holder_named_only_in_deny_paths_does_not_deny_a_command_that_merely_mentions_its_name(
+    home,
+) -> None:
+    """The deployment's v1.7 form: a holder's file lives in ``deny_paths`` only (not ``hook_match``),
+    so a command that only mentions its bare name passes (#19), while a read of it is denied."""
+    for command in ("grep -c 'wrapper.env' tests/test_gate.py",
+                    "python3 - <<'EOF'\nprint('the wrapper.env file holds the password')\nEOF",
+                    "git commit -m 'docs: wrapper.env is read by the wrapper only'"):
+        assert hook(pre_bash(command)) == (0, None), command
+    denial(hook(pre_bash("cd ~/tools && cat wrapper.env"))[1])
+
+
+DEPLOYED_FORM = """
+[connection.replica]
+host = "{host}"
+port = 5432
+dbname = "inventory"
+user = "reader"
+class = "server-enforced"
+hook_match = ["run-vendor-scripts "]
+deny_paths = ["~/.config/vendor-scripts", "~/.config/tool/tool.cred"]
+"""
+
+
+def test_the_deployed_form_denies_the_wrapper_and_the_holders_and_passes_mentions(home) -> None:
+    (home / ".config" / "cerberus" / "connections.toml").write_text(DEPLOYED_FORM.format(host=HOST))
+    (home / ".config" / "vendor-scripts").mkdir()
+    (home / ".config" / "vendor-scripts" / "network.env").write_text("PW=x\n")
+    (home / ".config" / "tool").mkdir()
+    (home / ".config" / "tool" / "tool.cred").write_text("x\n")
+    assert "one of its hook_match strings" in denial(hook(pre_bash("run-vendor-scripts report.sql"))[1])
+    denial(hook(pre_bash("cat ~/.config/vendor-scripts/network.env"))[1])
+    denial(hook(pre_bash("cat ~/.config/tool/tool.cred"))[1])
+    denial(hook(pre_file("Read", str(home / ".config" / "tool" / "tool.cred")))[1])
+    for command in ("grep -c 'tool.cred' tests/test_gate.py", "echo network.env",
+                    "ls run-vendor-scripts.md"):
+        assert hook(pre_bash(command)) == (0, None), command
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        {**COMMON, "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": "x"},
+        {**COMMON, "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": ["cat", "x"]}},
+        {**COMMON, "hook_event_name": "PreToolUse", "tool_input": {"command": "ls"}},
+        {**COMMON, "hook_event_name": "PreToolUse", "tool_name": ["Bash"], "tool_input": {"command": "ls"}},
+        {**COMMON, "hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": {"file_path": ["/etc/x"]}},
+        {**COMMON, "hook_event_name": "PreToolUse", "tool_name": "Edit", "tool_input": []},
+        {**COMMON, "hook_event_name": "PreToolUse", "tool_name": "Grep", "tool_input": {"pattern": "x", "path": 7}},
+        {"hook_event_name": "PreToolUse", "tool_name": "Grep", "tool_input": {"pattern": "x"}},
+    ],
+    ids=["bash-input-not-object", "bash-command-not-string", "no-tool-name", "tool-name-not-string",
+         "read-path-not-string", "edit-input-not-object", "grep-path-not-string", "grep-no-path-no-cwd"],
+)
+def test_an_event_the_hook_cannot_read_is_denied_for_a_served_tool_without_a_traceback(home, event) -> None:
+    payload = json.dumps(event)
+    proc = subprocess.run([CERBERUS, "hook", "claude-code"], input=payload, env=dict(os.environ),
+                          capture_output=True, text=True, timeout=30)
+    assert proc.returncode == 0 and "Traceback" not in proc.stderr, proc.stderr
+    assert "could not check this tool call" in denial(json.loads(proc.stdout))
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        {**COMMON, "hook_event_name": "PreToolUse", "tool_name": "Glob", "tool_input": "x"},
+        {**COMMON, "hook_event_name": "PostToolUseFailure", "tool_name": "Bash", "tool_input": "x",
+         "error": "boom"},
+        {**COMMON, "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": None},
+    ],
+    ids=["unserved-tool", "failed-tool-event", "bash-no-input"],
+)
+def test_an_unreadable_event_for_an_unserved_tool_or_event_gets_no_answer(home, event) -> None:
+    assert hook(event) == (0, None)
+
+
+def test_a_failure_inside_the_hook_fails_closed_on_a_served_tool(home, monkeypatch) -> None:
+    import io
+    from contextlib import redirect_stdout
+
+    from cerberus import hook as hook_module
+
+    def boom():
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(hook_module, "_load", boom)
+    out = io.StringIO()
+    with redirect_stdout(out):
+        assert hook_module.main(io.StringIO(json.dumps(pre_bash("ls")))) == 0
+    assert "could not check this tool call (RuntimeError" in denial(json.loads(out.getvalue()))
+    out = io.StringIO()
+    with redirect_stdout(out):
+        assert hook_module.main(io.StringIO(json.dumps(
+            {**COMMON, "hook_event_name": "PreToolUse", "tool_name": "Glob", "tool_input": {}}))) == 0
+    assert out.getvalue() == ""

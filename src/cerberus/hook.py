@@ -54,8 +54,18 @@ class _Target:
     """A declared connection as the hook sees it: what names it in a command, and the pointer."""
 
     name: str
-    matches: tuple[str, ...]
+    hosts: tuple[str, ...]
+    hook_match: tuple[str, ...]
     pointer: str
+
+    def matched(self, segment: str) -> str | None:
+        """What in ``segment`` names this connection, as the denial states it (Spec v1.7)."""
+        if any(h in segment for h in self.hosts):
+            return "its host"
+        for m in self.hook_match:
+            if m in segment:
+                return f"{m!r}, one of its hook_match strings"
+        return None
 
 
 def _pointer(name: str, cls: str | None) -> str:
@@ -88,7 +98,7 @@ def _load() -> tuple[list[_Target], list[Path]]:
         return _load_leniently(protected)
     targets = []
     for c in connections.values():
-        targets.append(_Target(c.name, tuple(m for m in (c.host, *c.hook_match) if m),
+        targets.append(_Target(c.name, tuple(h for h in (c.host,) if h), c.hook_match,
                                _pointer(c.name, c.cls)))
         protected.append(c.passfile)
         protected.extend(c.deny_paths)
@@ -105,9 +115,9 @@ def _load_leniently(protected: list[Path]) -> tuple[list[_Target], list[Path]]:
     for name, body in raw.items():
         if not isinstance(body, dict):
             continue
-        matches = tuple(_strings(body.get("host")) + _strings(body.get("hook_match")))
-        if matches:
-            targets.append(_Target(str(name), matches, _pointer(str(name), None)))
+        hosts, hook_match = tuple(_strings(body.get("host"))), tuple(_strings(body.get("hook_match")))
+        if hosts or hook_match:
+            targets.append(_Target(str(name), hosts, hook_match, _pointer(str(name), None)))
         protected.extend(Path(p).expanduser() for p in _strings(body.get("passfile"))
                          if config.is_anchored(p))
         protected.extend(Path(p).expanduser() for p in _strings(body.get("deny_paths"))
@@ -155,15 +165,16 @@ def _names(command: str, spelling: str) -> bool:
     return re.search(_BEFORE + re.escape(spelling) + _AFTER, command) is not None
 
 
-def _names_protected_path(command: str, protected: list[Path]) -> bool:
+def _names_protected_path(command: str, protected: list[Path]) -> Path | None:
+    """The protected path ``command`` names, or None."""
     for path in protected:
         if any(_names(command, s) for s in _spellings(path)):
-            return True
+            return path
         parent, name = path.parent, path.name
         if name and re.search(r"(?:^|(?<=[\s'\"=:(;&|<>`/]))" + re.escape(name) + _AFTER, command):
             if any(_names(command, s) for s in _spellings(parent)):
-                return True
-    return False
+                return path
+    return None
 
 
 def program_words(command: str) -> list[str]:
@@ -189,9 +200,21 @@ def _is_cerberus(segment: str) -> bool:
 def _bash_denial(command: str, targets: list[_Target]) -> str | None:
     for segment in SEGMENT_SPLIT.split(command):
         for target in targets:
-            if any(m in segment for m in target.matches) and not _is_cerberus(segment):
-                return target.pointer
+            what = target.matched(segment)
+            if what and not _is_cerberus(segment):
+                return f"{target.pointer} (matched: {what})"
     return None
+
+
+class _Unreadable(Exception):
+    """An event whose shape the hook cannot check (Spec v1.7)."""
+
+
+def _text(tool_input: dict, key: str) -> str | None:
+    value = tool_input.get(key)
+    if value is not None and not isinstance(value, str):
+        raise _Unreadable(f"{key} is not a string")
+    return value
 
 
 def _deny(reason: str) -> dict:
@@ -204,18 +227,25 @@ def decide(event: dict) -> dict | None:
     targets, protected = _load()
     name = event.get("hook_event_name")
     tool = event.get("tool_name")
-    tool_input = event.get("tool_input") or {}
+    tool_input = event.get("tool_input")
+    if tool_input is None:
+        tool_input = {}
+    if not isinstance(tool_input, dict):
+        raise _Unreadable("tool_input is not an object")
+    if name == "PreToolUse" and not isinstance(tool, str):
+        raise _Unreadable("tool_name is missing or not a string")
     cwd = event.get("cwd") if isinstance(event.get("cwd"), str) else None
 
     if name == "PreToolUse" and tool == "Bash":
-        command = str(tool_input.get("command", ""))
-        if _names_protected_path(command, protected):
-            return _deny(_CREDENTIAL + "; this command names it")
+        command = _text(tool_input, "command") or ""
+        named = _names_protected_path(command, protected)
+        if named is not None:
+            return _deny(f"{_CREDENTIAL}; this command names it ({named})")
         reason = _bash_denial(command, targets)
         return _deny(reason) if reason else None
 
     if name == "PreToolUse" and tool in _FILE_TOOLS:
-        raw = tool_input.get("file_path") or tool_input.get("notebook_path")
+        raw = _text(tool_input, "file_path") or _text(tool_input, "notebook_path")
         if isinstance(raw, str) and raw:
             path = _event_path(raw, cwd)
             if any(_within(path, p) for p in _resolved(protected)):
@@ -223,22 +253,38 @@ def decide(event: dict) -> dict | None:
         return None
 
     if name == "PreToolUse" and tool == "Grep":
-        raw = tool_input.get("path")
-        raw = raw if isinstance(raw, str) and raw else cwd
-        if raw:
-            search = _event_path(raw, cwd)
-            if any(_within(search, p) or _within(p, search) for p in _resolved(protected)):
-                return _deny(_CREDENTIAL + "; this search would read it — search a narrower path")
+        raw = _text(tool_input, "path") or cwd
+        if not raw:
+            raise _Unreadable("no search path and no working directory")
+        search = _event_path(raw, cwd)
+        if any(_within(search, p) or _within(p, search) for p in _resolved(protected)):
+            return _deny(_CREDENTIAL + "; this search would read it — search a narrower path")
         return None
 
     if name == "PostToolUseFailure" and tool == "Bash":
         error = str(event.get("error", ""))
         if _AUTH_FAILURE.search(error):
             for target in targets:
-                if any(m in error for m in target.matches):
+                if any(m in error for m in (*target.hosts, *target.hook_match)):
                     return {"hookSpecificOutput": {"hookEventName": "PostToolUseFailure",
                                                    "additionalContext": target.pointer}}
     return None
+
+
+_SERVED = _FILE_TOOLS | {"Bash", "Grep"}
+
+
+def _unchecked(event: dict, exc: Exception) -> dict | None:
+    """An event the hook could not check: a pre-tool event for a tool it serves, or whose tool it
+    cannot read, is denied; anything else gets no answer (Spec v1.7)."""
+    tool = event.get("tool_name")
+    if event.get("hook_event_name") != "PreToolUse":
+        return None
+    if isinstance(tool, str) and tool not in _SERVED:
+        return None
+    return _deny(f"cerberus could not check this tool call ({type(exc).__name__}: the event's shape "
+                 "is not one it reads), so it is refused; retry it, and if it recurs, report it "
+                 "with `cerberus doctor`'s output")
 
 
 def main(stdin=None) -> int:
@@ -247,7 +293,12 @@ def main(stdin=None) -> int:
         event = json.load(stream)
     except (ValueError, OSError):
         return 0
-    answer = decide(event) if isinstance(event, dict) else None
+    answer = None
+    if isinstance(event, dict):
+        try:
+            answer = decide(event)
+        except Exception as exc:  # noqa: BLE001 — Spec v1.7: never a traceback, fail closed on a served tool
+            answer = _unchecked(event, exc)
     if answer is not None:
         print(json.dumps(answer))
     return 0
