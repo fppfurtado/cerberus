@@ -417,3 +417,84 @@ def test_doctor_reports_a_hook_match_string_that_names_a_protected_path_and_stay
     assert code == 0 and report["clean"] is True, raw
     flagged = {(f["string"], f["path"]) for f in report["hook_match_naming_protected_paths"]}
     assert flagged == {("network.env", str(holder_dir / "network.env")), ("tool.cred", str(cred))}
+
+
+# --- Spec v1.8: a file that cannot be read, and no home to find the configuration in -----------------
+
+
+def _no_home(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No ``HOME`` and no passwd entry: the process cannot determine a home directory."""
+    import pwd
+
+    def no_entry(uid: int):
+        raise KeyError(uid)
+
+    monkeypatch.delenv("HOME", raising=False)
+    monkeypatch.setattr(pwd, "getpwuid", no_entry)
+
+
+@pytest.mark.parametrize("command", ["connections", "doctor"])
+@pytest.mark.parametrize("broken", ["a directory", "no read permission"])
+def test_a_connections_file_that_cannot_be_read_is_invalid_naming_the_cause(
+    home: Path, capsys: pytest.CaptureFixture[str], broken: str, command: str
+) -> None:
+    path = home / ".config" / "cerberus" / "connections.toml"
+    if broken == "a directory":
+        path.mkdir()
+        cause = "IsADirectoryError"
+    else:
+        if os.geteuid() == 0:
+            pytest.skip("root reads a file with no permission bits")
+        path.write_text(BASE)
+        path.chmod(0)
+        cause = "PermissionError"
+    assert cli.main([command]) == cli.EXIT_REFUSED
+    refusal = json.loads(capsys.readouterr().out)
+    assert refusal["rule"] == "config.invalid" and cause in refusal["detail"]
+
+
+def test_with_no_configuration_directory_the_file_is_missing_saying_why(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _no_home(monkeypatch)
+    monkeypatch.delenv("XDG_CONFIG_HOME")
+    with pytest.raises(Refusal) as exc:
+        config.load_all()
+    assert exc.value.rule == "config.missing" and "home directory" in exc.value.detail
+
+
+def test_with_no_home_a_tilde_path_is_invalid_and_an_absolute_one_is_read(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_connections(home, BASE.replace('class = "server-enforced"',
+                                         'class = "server-enforced"\ndeny_paths = ["~/tools/x.env"]'))
+    _no_home(monkeypatch)
+    with pytest.raises(Refusal) as exc:
+        config.load_all()
+    assert exc.value.rule == "config.invalid" and "'~/tools/x.env'" in exc.value.detail
+    write_connections(home, BASE.replace('class = "server-enforced"',
+                                         f'class = "server-enforced"\ndeny_paths = ["{home}/tools/x.env"]'))
+    (conn,) = config.load_all().values()
+    assert conn.deny_paths == (home / "tools" / "x.env",)
+    assert conn.passfile == home / ".config" / "cerberus" / "pgpass"
+
+
+def test_a_configuration_directory_that_is_a_file_holds_no_connections_file(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = home / ".config" / "cerberus"
+    cfg.rmdir()
+    cfg.write_text("")
+    with pytest.raises(Refusal) as exc:
+        config.load_all()
+    assert exc.value.rule == "config.missing"
+
+
+def test_with_no_home_a_tilde_xdg_config_home_is_named_as_the_cause(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _no_home(monkeypatch)
+    monkeypatch.setenv("XDG_CONFIG_HOME", "~/cfg")
+    with pytest.raises(Refusal) as exc:
+        config.load_all()
+    assert exc.value.rule == "config.missing" and "XDG_CONFIG_HOME starts with a ~" in exc.value.detail

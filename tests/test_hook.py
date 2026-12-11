@@ -474,3 +474,57 @@ def test_a_connection_table_nested_in_arrays_still_has_its_strings_protected(hom
     denial(hook(pre_bash("psql -h h1.example.invalid"))[1])
     (home / ".config" / "cerberus" / "connections.toml").write_text(f'connection = [[[{{ host = "{HOST}" }}]]]\n')
     denial(hook(pre_bash(f"psql -h {HOST}"))[1])
+
+
+# --- Spec v1.8: no home directory; a connections file that cannot be read -------------------------
+
+_NO_HOME = """
+import pwd, sys
+def no_entry(uid):
+    raise KeyError(uid)
+pwd.getpwuid = no_entry
+from cerberus import hook
+sys.exit(hook.main())
+"""
+
+
+def hook_without_home(event: dict, xdg: Path | None) -> tuple[int, dict | None, str]:
+    """The hook in a process with no ``HOME`` and no passwd entry, so no home directory at all."""
+    env = {k: v for k, v in os.environ.items() if k not in ("HOME", "XDG_CONFIG_HOME")}
+    if xdg is not None:
+        env["XDG_CONFIG_HOME"] = str(xdg)
+    proc = subprocess.run([sys.executable, "-c", _NO_HOME], input=json.dumps(event), env=env,
+                          capture_output=True, text=True, timeout=30)
+    return proc.returncode, (json.loads(proc.stdout) if proc.stdout.strip() else None), proc.stderr
+
+
+NAMING_NOTHING = [pre_bash("echo hi"), pre_file("Read", "/etc/hostname"), pre_file("Read", "~/notes.md"),
+                  pre_grep("/etc")]
+
+
+@pytest.mark.parametrize("event", NAMING_NOTHING, ids=["bash", "read", "read-tilde", "grep"])
+@pytest.mark.parametrize("with_xdg", [False, True], ids=["no-config-dir", "xdg-set"])
+def test_without_a_home_a_call_naming_nothing_gets_no_answer(home, event, with_xdg) -> None:
+    code, answer, stderr = hook_without_home(event, home / ".config" if with_xdg else None)
+    assert (code, answer, stderr) == (0, None, "")
+
+
+def test_without_a_home_the_hook_still_protects_what_it_can_locate(home) -> None:
+    xdg = home / ".config"
+    # The fixture's deny_paths start with ~, which names no file here: the declaration is invalid and
+    # the lenient reading keeps the host, the hook_match string and the default password file.
+    reason = denial(hook_without_home(pre_bash(f"psql -h {HOST}"), xdg)[1])
+    assert "'replica'" in reason
+    denial(hook_without_home(pre_bash("psql service=inventory-replica-alias"), xdg)[1])
+    denial(hook_without_home(pre_file("Read", str(xdg / "cerberus" / "pgpass")), xdg)[1])
+    denial(hook_without_home(pre_bash("cat $XDG_CONFIG_HOME/cerberus/" + "pgpass"), xdg)[1])
+    denial(hook_without_home(pre_grep(str(xdg)), xdg)[1])
+
+
+def test_a_connections_file_that_cannot_be_read_still_protects_the_default_password_file(home) -> None:
+    path = home / ".config" / "cerberus" / "connections.toml"
+    path.unlink()
+    path.mkdir()
+    denial(hook(pre_file("Read", str(home / ".config" / "cerberus" / "pgpass")))[1])
+    assert hook(pre_bash(f"psql -h {HOST}")) == (0, None)
+    assert hook(pre_bash("ls")) == (0, None)

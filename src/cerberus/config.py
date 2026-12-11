@@ -35,9 +35,32 @@ def _is_sql_ascii(encoding: str) -> bool:
     return "".join(ch for ch in encoding.lower() if ch.isalnum()) == "sqlascii"
 
 
+def home() -> Path | None:
+    """The home directory, or None when this process cannot determine one (no ``HOME`` and no passwd
+    entry, Spec v1.8)."""
+    try:
+        return Path.home()
+    except (RuntimeError, KeyError):
+        return None
+
+
+def expand(path: str | Path) -> Path | None:
+    """``path`` with a leading ``~`` expanded, or None when it needs a home this process cannot determine."""
+    try:
+        return Path(path).expanduser()
+    except (RuntimeError, KeyError):
+        return None
+
+
 def config_dir() -> Path:
-    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    return Path(base).expanduser() / "cerberus"
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    base = xdg or (str(h / ".config") if (h := home()) else None)
+    path = expand(base) if base else None
+    if path is None:
+        why = ("XDG_CONFIG_HOME starts with a ~ whose home directory cannot be determined" if xdg else
+               "XDG_CONFIG_HOME is unset or empty and the home directory cannot be determined")
+        raise Refusal("config.missing", f"no configuration directory: {why}")
+    return path / "cerberus"
 
 
 def connections_file() -> Path:
@@ -77,7 +100,7 @@ def _load_raw() -> dict:
     try:
         with path.open("rb") as fh:
             return tomllib.load(fh)
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):  # no file there: a path component is not a directory
         raise Refusal(
             "config.missing",
             "no connections file in the private configuration directory "
@@ -87,6 +110,9 @@ def _load_raw() -> dict:
         raise Refusal("config.invalid", f"the connections file is not valid TOML: {exc}") from None
     except UnicodeDecodeError:
         raise Refusal("config.invalid", "the connections file is not UTF-8 text") from None
+    except OSError as exc:  # a directory, no permission, an I/O error (Spec v1.8)
+        raise Refusal("config.invalid", f"the connections file cannot be read ({type(exc).__name__}"
+                      + (f": {exc.strerror}" if exc.strerror else "") + ")") from None
 
 
 def _parse(name: str, raw: dict) -> Connection:
@@ -161,6 +187,13 @@ def _parse(name: str, raw: dict) -> Connection:
             "config.invalid",
             f"connection {name!r}: 'policy.columns' must map \"schema.table\" to a list of columns",
         )
+    def located(path: str) -> Path:
+        out = expand(path)
+        if out is None:
+            raise Refusal("config.invalid", f"connection {name!r}: {path!r} starts with ~, and the home "
+                          "directory cannot be determined")
+        return out
+
     return Connection(
         name=name,
         host=need("host", str),
@@ -171,12 +204,12 @@ def _parse(name: str, raw: dict) -> Connection:
         timeout_ms=timeout_ms,
         client_encoding=encoding,
         search_path=search_path,
-        passfile=Path(passfile).expanduser() if passfile else default_passfile(),
+        passfile=located(passfile) if passfile else default_passfile(),
         allow_functions=frozenset(allow),
         deny_relations=frozenset(deny),
         columns={table: frozenset(cols) for table, cols in columns.items()},
         hook_match=tuple(hook_match),
-        deny_paths=tuple(Path(d).expanduser() for d in deny_paths),
+        deny_paths=tuple(located(d) for d in deny_paths),
     )
 
 

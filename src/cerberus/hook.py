@@ -16,9 +16,10 @@ https://code.claude.com/docs/en/hooks, read 2026-11-15 and 2026-11-19):
   context.
 
 Protected paths (Spec v1.3): each connection's password file and ``deny_paths`` entries, plus the
-default password file path always. A missing, unreadable or non-TOML connections file leaves only the
+default password file path whenever there is a configuration directory (Spec v1.8). A missing, unreadable or non-TOML connections file leaves only the
 default path protected; a TOML file with an invalid declaration still protects every string the hook
-can read from it. Anything the rules above do not select passes untouched.
+can read from it. With no home directory (Spec v1.8), the hook protects what it can still locate and spells
+no path through ``~``. Anything the rules above do not select passes untouched.
 
 A denial says what matched (Spec v1.7). An event the hook cannot read, or a failure inside it, is denied
 for a tool it serves and answered with nothing otherwise; the hook never prints a traceback.
@@ -93,7 +94,10 @@ def _strings(value: object) -> list[str]:
 
 def _load() -> tuple[list[_Target], list[Path]]:
     """The connections to route and the paths to protect, from whatever the hook can read."""
-    protected = [config.default_passfile()]
+    try:
+        protected = [config.default_passfile()]
+    except Exception:  # noqa: BLE001 — Spec v1.8: no configuration directory, nothing to locate
+        protected = []
     try:
         connections = config.load_all()
     except Exception:  # noqa: BLE001 — Spec v1.7: any unreadable file falls back, never denies all
@@ -118,10 +122,10 @@ def _load_leniently(protected: list[Path]) -> tuple[list[_Target], list[Path]]:
         hosts, hook_match = tuple(_strings(body.get("host"))), tuple(_strings(body.get("hook_match")))
         if hosts or hook_match:
             targets.append(_Target(name, hosts, hook_match, _pointer(name, None)))
-        protected.extend(Path(p).expanduser() for p in _strings(body.get("passfile"))
-                         if config.is_anchored(p))
-        protected.extend(Path(p).expanduser() for p in _strings(body.get("deny_paths"))
-                         if config.is_anchored(p))
+        for p in (*_strings(body.get("passfile")), *_strings(body.get("deny_paths"))):
+            path = config.expand(p) if config.is_anchored(p) else None
+            if path is not None:  # a ~ path with no home to expand it names no file (Spec v1.8)
+                protected.append(path)
     return targets, protected
 
 
@@ -138,7 +142,7 @@ def _within(path: Path, root: Path) -> bool:
 
 
 def _event_path(raw: str, cwd: str | None) -> Path:
-    path = Path(raw).expanduser()
+    path = config.expand(raw) or Path(raw)  # with no home, ~ stays a literal name (Spec v1.8)
     if not path.is_absolute() and cwd:
         path = Path(cwd) / path
     return path.resolve()
@@ -147,12 +151,14 @@ def _event_path(raw: str, cwd: str | None) -> Path:
 def _spellings(path: Path) -> set[str]:
     """The ways a command may write ``path``: as is, resolved, and through ``~``/``$HOME``/XDG."""
     forms = {str(path), os.path.abspath(path), str(path.resolve())}
-    home = str(Path.home())
-    xdg = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    home = config.home()
+    xdg = os.environ.get("XDG_CONFIG_HOME") or (str(home / ".config") if home else None)
+    bases = [(str(home), ("~", "$HOME", "${HOME}"))] if home else []  # no home, no home spellings (v1.8)
+    if xdg:
+        bases.append((xdg, ("$XDG_CONFIG_HOME", "${XDG_CONFIG_HOME}")))
     out = set(forms)
     for form in forms:
-        for base, names in ((home, ("~", "$HOME", "${HOME}")),
-                            (xdg, ("$XDG_CONFIG_HOME", "${XDG_CONFIG_HOME}"))):
+        for base, names in bases:
             if form == base:
                 out.update(names)
             elif form.startswith(base.rstrip("/") + "/"):

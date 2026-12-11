@@ -1,7 +1,7 @@
 # Spec: cerberus — the outside-iris carrier for sensitive database sources (first build)
 
 - Frozen at: 2026-11-15
-- Spec version: v1.7
+- Spec version: v1.8
 - Source: PRD `sensitive-database-source` v4 (frozen 2026-11-15; v4 adds this carrier to the candidate
   list and changes nothing else; lives in the iris repository,
   `prds/sensitive-database-source.PRD.md`), projected from Brief `sensitive-database-source` v3 (same
@@ -103,6 +103,19 @@
   Cross-cutting with what would reopen it. Approval: the operator delegated both calls (keep only the
   wrapper's name in `hook_match`; leave `onFailure` out), "Delego ambas", 2026-12-11, on the reasoning
   stated in the session; the merge of the pull request that carries this text.
+  v1.7 → v1.8 (2026-12-11), from fppfurtado/cerberus#27. (1) Data model: a connections file that exists
+  but cannot be read (a directory, no read permission) is `config.invalid`, naming the operating system's
+  error class; v1.7 let the error escape as `internal.error`, so neither the command nor `doctor` said what
+  was wrong, against the v1.3 text that `doctor` names the error (reproduced). (2) A process with no
+  configuration directory (`XDG_CONFIG_HOME` unset or empty and no home directory it can determine — no
+  `HOME`, no passwd entry — or `XDG_CONFIG_HOME` starting with a `~` it cannot expand): a command refuses with `config.missing` saying so, and a `passfile` or
+  `deny_paths` entry starting with `~` is `config.invalid`, naming it. A configuration directory that is a
+  file holds no connections file: `config.missing`. (3) Hook: with no home directory it
+  protects what it can still locate and spells no path through `~` or `$HOME`; a path it is given with
+  `~` stays a literal name. v1.7 denied every call to a served tool in that process, a `Bash` call
+  even with `XDG_CONFIG_HOME` set (reproduced: the home lookup sat outside the hook's handling, in the
+  default password file and in the spellings of a protected path). Approval: the operator's go-ahead on
+  #27 ("Pode seguir", 2026-12-11) and the merge of the pull request that carries this text.
 - Branch taken (PRD v3 "Branches on J5 test 1"): test 1 ended without an answering verdict (attempt 1
   INCONCLUSIVE, attempt 2 HELD, attempt 3 designed and not funded; iris#34 comment of 2026-11-13) and no
   further test-1 budget is recorded, so the first build (PR1–PR6, PR8a, PR9–PR11, PR13) is entirely outside
@@ -219,6 +232,12 @@ Any key other than these — at the top of the file, in a connection or in its `
 declaration `config.invalid`, naming the key, and so does a `client_encoding` of `SQL_ASCII` (any spelling
 PostgreSQL accepts), which names no encoding to decode text in, or `auto`, which takes the caller's locale
 (v1.7). So does a connection that is not one `[connection.NAME]` table, and a file that is not UTF-8.
+A file that exists but cannot be read (a directory, no read permission) is `config.invalid`, naming the
+operating system's error class (v1.8). A process has no configuration directory when `XDG_CONFIG_HOME` is
+unset or empty and it cannot determine a home directory, or when `XDG_CONFIG_HOME` starts with a `~` it
+cannot expand; a command then refuses with `config.missing` saying which; with
+no home directory, a `passfile` or `deny_paths` entry starting with `~` is `config.invalid`, naming it
+(v1.8).
 
 **Result** (JSON by default; `--format table` for a person):
 
@@ -330,7 +349,7 @@ rolled back, so no commit lands without its record and no refusal follows a comm
   hook exits 0 and prints no traceback.
   **Protected paths (v1.3).** The set is: each declared connection's password file and each entry of its
   `deny_paths` (the other holders of that connection's password: a file, or a directory, every file under
-  which counts), plus the default password file path always (`pgpass` in the configuration directory,
+  which counts), plus the default password file path whenever there is a configuration directory (v1.8; see No home directory below) (`pgpass` in the configuration directory,
   `$XDG_CONFIG_HOME/cerberus/`, or `~/.config/cerberus/` when the variable is unset in the hook's
   process). A `passfile` or `deny_paths` entry must be absolute or start with `~`, else the declaration is
   `config.invalid`. The connections file is not protected: it holds no password, and `cerberus
@@ -361,7 +380,7 @@ rolled back, so no commit lands without its record and no refusal follows a comm
   this is text matching at the careless-agent level, not a boundary; the escapes known are listed in
   Cross-cutting. A path denial names the protected path the command names (v1.7).
   **A broken connections file (v1.3).** A missing or unreadable file, or one that is not TOML, leaves only
-  the default password file path protected. A file that parses as TOML but holds an invalid declaration
+  the default password file path protected (when there is a configuration directory, v1.8). A file that parses as TOML but holds an invalid declaration
   (every `cerberus` command that reads it then refuses with `config.invalid`, `doctor` naming the error)
   still protects what it shows: from each `[connection.NAME]` table (v1.7: and each table inside a
   `[[connection.NAME]]` or `connection` array) the hook takes every non-empty string
@@ -370,6 +389,12 @@ rolled back, so no commit lands without its record and no refusal follows a comm
   connections file is invalid, so no `cerberus` command works until it is fixed and `cerberus doctor`
   names the error; it points to no command. As in a valid file, a short host or `hook_match` string
   matches as a substring, so it may deny many commands; the hook errs toward denying.
+  **No home directory (v1.8).** When the hook's process cannot determine a home directory (no `HOME` and
+  no passwd entry), it protects what it can still locate: with `XDG_CONFIG_HOME` an absolute path, the default
+  password file and the declaration's absolute paths (a `~` entry names no file, and makes the declaration
+  invalid, so the reading above applies); with no configuration directory (Data model), nothing.
+  It spells no path through `~` or `$HOME`, and a path an event gives with `~` stays a literal name. A
+  call that names nothing it protects gets no answer.
   Refusal with a pointer was
   chosen over rewriting the command into a cerberus call (PRD R4's routing option): a direct client's flags
   and scripts do not translate losslessly. A direct client the pre-tool match cannot see (a script file that
@@ -527,7 +552,8 @@ rolled back, so no commit lands without its record and no refusal follows a comm
   close that, but would also block every served tool, in every session, for as long as the installation
   stays broken; it is not used. Reopen if a hook failure is observed in use (a `PreToolUse` hook error
   naming cerberus in a session transcript). A connections file that is
-  missing, unreadable or not valid TOML leaves only the default password file path protected (every
+  missing, unreadable or not valid TOML leaves only the default password file path protected, when there is a
+  configuration directory (every
   `cerberus` command that reads it refuses then, and `doctor` names the error). `doctor`'s registration check does
   not see project, local or plugin settings, so a directory whose project settings disable hooks runs
   without the hook while `doctor` reports clean; and it reads a matcher's JavaScript regular expression
@@ -580,7 +606,13 @@ rolled back, so no commit lands without its record and no refusal follows a comm
   unclean for it" (tests: a misspelled connection key, policy key, policy columns table and connection
   table; a connection that is not a table; a file that is not UTF-8; every known key accepted; four
   spellings of `SQL_ASCII`, and `auto`; a wrapper's name with a trailing space, a string with a `/`, an
-  unrelated string and a bare character suffix of a holder's name, which SHALL NOT be listed) — depends on: SP-T1
+  unrelated string and a bare character suffix of a holder's name, which SHALL NOT be listed); v1.8: "IF the
+  connections file exists but cannot be read, THEN the system SHALL refuse as `config.invalid`, naming the
+  error class"; "IF the process has no configuration directory, THEN the system SHALL
+  refuse as `config.missing`, saying why"; "IF a `passfile` or `deny_paths` entry starts with `~` and no
+  home directory can be determined, THEN the system SHALL refuse the declaration as `config.invalid`,
+  naming the entry" (tests: a directory and an unreadable file, through `connections` and `doctor`; no
+  `HOME` and no passwd entry, with and without `XDG_CONFIG_HOME`; an absolute entry still read) — depends on: SP-T1
 - SP-T3: Guarded session and write guarantee — implements PR2 — acceptance (EARS): "the system SHALL
   open every read connection in a read-only transaction and return a guarantee field established on that
   connection, on results and on refusals issued after it"; "WHEN the server is a standby, the guarantee SHALL
@@ -676,7 +708,7 @@ arrays and records of them come as lists, as any array does) — depends on: SP-
   answer deny"; "WHEN a failed-tool event's output shows an authentication failure naming a declared host
   (the case of a script FILE that holds the host, which the pre-tool match cannot see), the system SHALL
   add the pointer as context"; "IF the connections file is missing, unreadable or not TOML, THEN the hook
-  SHALL exit 0 and its only denial SHALL be of the default password file path"; "IF the connections file
+  SHALL exit 0 and its only denial SHALL be of the default password file path (none, v1.8, when there is no configuration directory)"; "IF the connections file
   parses but holds an invalid declaration, THEN the hook SHALL still deny on every string it can read as
   stated, a host denial saying the file is invalid"; "WHEN an event matches none of the clauses above (a
   command naming no declared connection and no protected path; a `Grep` over a directory that holds no
@@ -691,7 +723,12 @@ arrays and records of them come as lists, as any array does) — depends on: SP-
   mentions its name SHALL get no answer and a read of it SHALL be denied" (tests: the deployment's v1.7 form
   with its paths substituted — a wrapper's name with a trailing space in `hook_match` and the holders in
   `deny_paths`; one malformed shape per clause; an event nested past the parser's depth; a connections file
-  whose connection is not a table, and one not in UTF-8, on which a command naming nothing gets no answer)
+  whose connection is not a table, and one not in UTF-8, on which a command naming nothing gets no answer);
+  v1.8: "WHEN the hook's process cannot determine a home directory, a call naming nothing it protects SHALL
+  get no answer, and the hook SHALL still deny on what it can locate" (tests: a shell command, a read, a
+  read of a `~` path and a search, with and without `XDG_CONFIG_HOME`; the host, a `hook_match` string
+  and the default password file, by path and through `$XDG_CONFIG_HOME`, still denied; a connections file
+  that is a directory, which protects the default password file only)
   — depends on: SP-T2
 - SP-T10: Deploy on the operator's machine — implements PR1, PR9, PR13; verifies PRD M5 — acceptance:
   (a) dotfiles: the connections file and the password file are rendered from Bitwarden items of the work
