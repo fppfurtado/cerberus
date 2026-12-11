@@ -85,6 +85,8 @@ def _load_raw() -> dict:
         ) from None
     except tomllib.TOMLDecodeError as exc:
         raise Refusal("config.invalid", f"the connections file is not valid TOML: {exc}") from None
+    except UnicodeDecodeError:
+        raise Refusal("config.invalid", "the connections file is not UTF-8 text") from None
 
 
 def _parse(name: str, raw: dict) -> Connection:
@@ -94,6 +96,8 @@ def _parse(name: str, raw: dict) -> Connection:
             raise Refusal("config.invalid", f"connection {name!r}: '{key}' must be a {kind.__name__}")
         return value
 
+    if not isinstance(raw, dict):
+        raise Refusal("config.invalid", f"connection {name!r} must be one [connection.{name}] table")
     _unknown(raw, CONNECTION_KEYS, f"connection {name!r}")
     cls = need("class", str)
     if cls not in CLASSES:
@@ -106,11 +110,12 @@ def _parse(name: str, raw: dict) -> Connection:
     encoding = raw.get("client_encoding", DEFAULT_ENCODING)
     if not isinstance(encoding, str):
         raise Refusal("config.invalid", f"connection {name!r}: 'client_encoding' must be a str")
-    if _is_sql_ascii(encoding):
+    if _is_sql_ascii(encoding) or encoding.strip().lower() == "auto":
         raise Refusal(
             "config.invalid",
-            f"connection {name!r}: 'client_encoding' may not be SQL_ASCII, which names no encoding: "
-            "cerberus reads every value and catalog name as text decoded in the declared encoding",
+            f"connection {name!r}: 'client_encoding' may not be SQL_ASCII or auto: cerberus reads every "
+            "value and catalog name as text decoded in an encoding the declaration names, whatever the "
+            "caller's locale",
         )
     search_path = raw.get("search_path")
     if search_path is not None:

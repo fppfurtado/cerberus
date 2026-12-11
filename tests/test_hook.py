@@ -429,3 +429,24 @@ def test_a_failure_inside_the_hook_fails_closed_on_a_served_tool(home, monkeypat
         assert hook_module.main(io.StringIO(json.dumps(
             {**COMMON, "hook_event_name": "PreToolUse", "tool_name": "Glob", "tool_input": {}}))) == 0
     assert out.getvalue() == ""
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b'[[connection.replica]]\nhost = "h"\n', b"[connection]\nx = 1\n", b"connection.replica = 5\n",
+     b"# caf\xe9\n[connection.replica]\n"],
+    ids=["array-of-tables", "scalar-in-connection", "integer-connection", "not-utf8"],
+)
+def test_a_connections_file_the_hook_cannot_read_never_makes_it_deny_every_call(home, content) -> None:
+    (home / ".config" / "cerberus" / "connections.toml").write_bytes(content)
+    assert hook(pre_bash("ls")) == (0, None)
+    assert hook(pre_file("Read", "/etc/hostname")) == (0, None)
+    denial(hook(pre_file("Read", str(home / ".config" / "cerberus" / "pgpass")))[1])
+
+
+def test_an_event_nested_past_the_parsers_depth_gets_no_answer_and_no_traceback(home) -> None:
+    deep = "[" * 200000 + "]" * 200000
+    payload = json.dumps(pre_bash("ls"))[:-1] + f', "extra": {deep}}}'
+    proc = subprocess.run([CERBERUS, "hook", "claude-code"], input=payload, env=dict(os.environ),
+                          capture_output=True, text=True, timeout=60)
+    assert proc.returncode == 0 and "Traceback" not in proc.stderr and proc.stdout.strip() == ""

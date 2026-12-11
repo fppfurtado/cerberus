@@ -82,7 +82,9 @@
   (1) Data model: a key the declaration does not define — at the top of the file, in a connection or in
   its `policy` table — makes it `config.invalid`, naming the key; v1.6 ignored it, so a misspelled policy
   key (`deny_relation`, `policy.column`) turned that policy off with no refusal and a clean `doctor`
-  (#15, reproduced). `client_encoding` may not be `SQL_ASCII`: the driver then returns bytes, and on a
+  (#15, reproduced); so does a connection that is not a table, or a file that is not UTF-8.
+  `client_encoding` may not be `auto` (the caller's locale, `SQL_ASCII` under `LC_ALL=C`) or `SQL_ASCII`:
+  the driver then returns bytes, and on a
   standby 23 of the 32 policy forms of SP-T5 crashed in the catalog lookup and 9 were refused under a
   wrong rule (measured on the fixture; closed, but unusable). (2) Hook: an event it cannot read — a tool
   input that is not an object, a command or path that is not a string, no tool name, a `Grep` with
@@ -91,8 +93,8 @@
   a non-blocking error and runs the call (#16), and let a file tool whose path is not a string through.
   (3) Hook: a shell denial says what matched — the connection's host, or the `hook_match` string, quoted —
   and a path denial names the protected path (#19: the denial named the first connection that shared a
-  string, so a refusal was hard to trace). (4) `doctor` lists the `hook_match` strings that name a path
-  the hook already protects, without making the report unclean. Measured on the deployment's session
+  string, so a refusal was hard to trace). (4) `doctor` lists the bare `hook_match` names of a path the
+  hook already protects, without making the report unclean. Measured on the deployment's session
   transcripts (43 distinct shell denials, 2026-11-19 to 2026-12-11): 26 came from holders' file names kept
   in `hook_match` after v1.3 listed the holders in `deny_paths`, each on a command that only mentioned
   the name; 5 were direct clients aimed at a declared host; 12 came from the path rule. The deployment
@@ -215,7 +217,8 @@ allow_functions = ["schema.function", …]             # non-built-in functions 
 
 Any key other than these — at the top of the file, in a connection or in its `policy` table — makes the
 declaration `config.invalid`, naming the key, and so does a `client_encoding` of `SQL_ASCII` (any spelling
-PostgreSQL accepts), which names no encoding to decode text in (v1.7).
+PostgreSQL accepts), which names no encoding to decode text in, or `auto`, which takes the caller's locale
+(v1.7). So does a connection that is not one `[connection.NAME]` table, and a file that is not UTF-8.
 
 **Result** (JSON by default; `--format table` for a person):
 
@@ -316,12 +319,15 @@ rolled back, so no commit lands without its record and no refusal follows a comm
   (`query` for read classes, `run-script` for `writable`) and what matched: the connection's host, or the
   `hook_match` string, quoted (v1.7). An event that none of the hook's rules here
   selects (the deny rules, and the failed-tool context below) gets no answer.
-  **An event the hook cannot read (v1.7).** A tool input that is not an object, a `command`, `file_path`,
-  `notebook_path` or `path` that is not a string, a pre-tool event without a string tool name, or a `Grep`
-  with neither a path nor a working directory — and any failure inside the hook — is answered by tool: a
-  pre-tool event for a tool the hook serves (`Bash`, the file tools, `Grep`), or whose tool name it cannot
-  read, is denied with a reason saying the call could not be checked and naming only the exception's
-  class; any other event gets no answer. The hook exits 0 and prints no traceback.
+  **An event the hook cannot read (v1.7).** A tool input that is present and not an object, a `command`,
+  `file_path`, `notebook_path` or `path` that is not a string, a pre-tool event without a string tool
+  name, or a `Grep` with neither a path nor a working directory — and any other failure while deciding an
+  event — is answered by tool: a pre-tool event for a tool the hook serves (`Bash`, the file tools,
+  `Grep`), or whose tool name it cannot read, is denied with a reason saying the call could not be checked
+  and naming only the exception's class; any other event gets no answer. Input that does not parse as a
+  JSON object (not JSON, nested past the parser's depth) names no tool and gets no answer. A connections
+  file the hook cannot read, for any reason, falls back as below and never makes it deny every call. The
+  hook exits 0 and prints no traceback.
   **Protected paths (v1.3).** The set is: each declared connection's password file and each entry of its
   `deny_paths` (the other holders of that connection's password: a file, or a directory, every file under
   which counts), plus the default password file path always (`pgpass` in the configuration directory,
@@ -380,9 +386,10 @@ rolled back, so no commit lands without its record and no refusal follows a comm
   (v1.3, #9) it also reports whether it exists, whether it sits inside a git working tree, and, for a file,
   whether it is readable by group or others; any of the three makes the report not clean (a missing entry
   is a mistyped or stale declaration, which protects nothing while the real holder stays readable).
-  It lists each `hook_match` string that names a protected path — equal to the last component of a
-  protected path or of a file under a protected directory, or a suffix of a protected path — with the path
-  (v1.7). That does not make the report unclean: the holder stays protected; the string only over-denies.
+  It lists each bare `hook_match` name (one with no `/`) equal to the last component of a protected path or
+  of a file under a protected directory, with the path (v1.7). That does not make the report unclean: the
+  holder stays protected; the string only over-denies. A string with a `/` is not listed: it can catch a
+  spelling the path rule does not see, a path written relative to the home directory.
   The registration check (v1.3) reads the two settings scopes that apply to every session of the user: the
   user settings (`settings.json` in `$CLAUDE_CONFIG_DIR`, `~/.claude` when unset), where the deployment
   registers the hook, and the managed settings file (`/etc/claude-code/managed-settings.json` on Linux,
@@ -486,7 +493,8 @@ rolled back, so no commit lands without its record and no refusal follows a comm
   `connections`, `doctor`) is a refusal with rule `internal.error` that names only the exception class —
   no traceback, not the exception's message, which can quote a value (v1.5). Outside it: an interrupt
   (Ctrl-C), which Python reports with a traceback of frames, not values; a failure while printing the
-  refusal itself; and the hook, whose output belongs to the harness.
+  refusal itself; and the hook, whose output belongs to the harness: it handles a failure while reading or
+  deciding an event itself (Hook, v1.7), and what escapes that is left to the harness.
 - **Residual risks stated to the operator at M5 (PRD R1).** No server-side backstop exists for PR4. Known
   residuals of this design: a built-in function that this Spec's denylist misses; a relation reached only
   through a path none of the three sources shows (for example a function inside an allowlisted function); an implicit cast or a
@@ -565,11 +573,13 @@ rolled back, so no commit lands without its record and no refusal follows a comm
   `~`, THEN the system SHALL refuse the declaration as `config.invalid`" (v1.3); v1.7: "IF the connections
   file holds a key the declaration does not define, at the top level, in a connection or in its `policy`
   table, THEN the system SHALL refuse it as `config.invalid`, naming the key"; "IF a connection declares
-  `client_encoding` `SQL_ASCII`, in any spelling PostgreSQL accepts, THEN the system SHALL refuse it as
-  `config.invalid`"; "WHEN a `hook_match` string names a protected path, `cerberus doctor` SHALL list it with
-  the path and SHALL NOT report unclean for it" (tests: a misspelled connection key, policy key, policy
-  columns table and connection table; every known key accepted; four spellings of `SQL_ASCII`; a wrapper's
-  name with a trailing space and an unrelated string, which SHALL NOT be listed) — depends on: SP-T1
+  `client_encoding` `SQL_ASCII`, in any spelling PostgreSQL accepts, or `auto`, THEN the system SHALL refuse
+  it as `config.invalid`"; "WHEN a bare `hook_match` name is the last component of a protected path or of a
+  file under a protected directory, `cerberus doctor` SHALL list it with the path and SHALL NOT report
+  unclean for it" (tests: a misspelled connection key, policy key, policy columns table and connection
+  table; a connection that is not a table; a file that is not UTF-8; every known key accepted; four
+  spellings of `SQL_ASCII`, and `auto`; a wrapper's name with a trailing space, a string with a `/`, an
+  unrelated string and a bare character suffix of a holder's name, which SHALL NOT be listed) — depends on: SP-T1
 - SP-T3: Guarded session and write guarantee — implements PR2 — acceptance (EARS): "the system SHALL
   open every read connection in a read-only transaction and return a guarantee field established on that
   connection, on results and on refusals issued after it"; "WHEN the server is a standby, the guarantee SHALL
@@ -649,7 +659,7 @@ arrays and records of them come as lists, as any array does) — depends on: SP-
   traceback" (tests: a Windows-1252 script with and without the option; a byte-order mark, defaulted and
   with `UTF8` named; an unknown encoding name; a missing file; a character LATIN1 lacks, on `query` and
   `run-script`; the commit record of a Windows-1252 file; an injected failure in each of the four commands,
-  whose message's marker SHALL be absent from stdout and stderr; the hook re-raising) — depends on:
+  whose message's marker SHALL be absent from stdout and stderr; the hook re-raising what escapes its own handling, v1.7) — depends on:
   SP-T3, SP-T4
 - SP-T9: `cerberus hook claude-code` — implements PR9 — acceptance (EARS; v1.3 states the whole list, v1.2's
   "names no declared connection … answer nothing" and "missing or unreadable … block nothing" clauses are
@@ -679,7 +689,9 @@ arrays and records of them come as lists, as any array does) — depends on: SP-
   THEN it SHALL answer nothing"; "WHEN a holder's file is listed only in `deny_paths`, a command that merely
   mentions its name SHALL get no answer and a read of it SHALL be denied" (tests: the deployment's v1.7 form
   with its paths substituted — a wrapper's name with a trailing space in `hook_match` and the holders in
-  `deny_paths`; one malformed shape per clause) — depends on: SP-T2
+  `deny_paths`; one malformed shape per clause; an event nested past the parser's depth; a connections file
+  whose connection is not a table, and one not in UTF-8, on which a command naming nothing gets no answer)
+  — depends on: SP-T2
 - SP-T10: Deploy on the operator's machine — implements PR1, PR9, PR13; verifies PRD M5 — acceptance:
   (a) dotfiles: the connections file and the password file are rendered from Bitwarden items of the work
   account as `private_` templates in the work context, registered in the secrets registry; the hook is

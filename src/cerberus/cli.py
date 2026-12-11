@@ -150,7 +150,8 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_REFUSED
     except Exception as exc:  # noqa: BLE001 — Spec v1.5: no traceback, no message (interrupts excepted)
         if args.command == "hook":
-            raise  # the hook's own contract: its output is the harness's, not a refusal object
+            raise  # the hook handles reading and deciding an event itself (Spec v1.7); what escapes it
+            # (printing its answer) is the harness's, not a refusal object
         print(_json(Refusal("internal.error",
                             f"cerberus failed unexpectedly ({type(exc).__name__}); no detail is shown, "
                             "since an error message can quote a value").as_dict()))

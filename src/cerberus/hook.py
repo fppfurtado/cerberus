@@ -35,7 +35,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from cerberus import config
-from cerberus.refusal import Refusal
 
 SEGMENT_SPLIT = re.compile(r"&&|\|\||[;|\n&]")
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
@@ -97,7 +96,7 @@ def _load() -> tuple[list[_Target], list[Path]]:
     protected = [config.default_passfile()]
     try:
         connections = config.load_all()
-    except (Refusal, OSError):
+    except Exception:  # noqa: BLE001 — Spec v1.7: any unreadable file falls back, never denies all
         return _load_leniently(protected)
     targets = []
     for c in connections.values():
@@ -112,7 +111,7 @@ def _load_leniently(protected: list[Path]) -> tuple[list[_Target], list[Path]]:
     """An invalid declaration still protects every string it shows (Spec v1.3)."""
     try:
         raw = config.load_raw_connections()
-    except (Refusal, OSError):
+    except Exception:  # noqa: BLE001 — not TOML, not UTF-8, unreadable: only the default path
         return [], protected
     targets = []
     for name, body in raw.items():
@@ -285,16 +284,15 @@ def _unchecked(event: dict, exc: Exception) -> dict | None:
         return None
     if isinstance(tool, str) and tool not in _SERVED:
         return None
-    return _deny(f"cerberus could not check this tool call ({type(exc).__name__}: the event's shape "
-                 "is not one it reads), so it is refused; retry it, and if it recurs, report it "
-                 "with `cerberus doctor`'s output")
+    return _deny(f"cerberus could not check this tool call ({type(exc).__name__}), so it is refused. "
+                 "If it recurs, run `cerberus doctor` and report the class above")
 
 
 def main(stdin=None) -> int:
     stream = stdin or sys.stdin
     try:
         event = json.load(stream)
-    except (ValueError, OSError):
+    except Exception:  # noqa: BLE001 — not JSON, too deep, unreadable: no tool to answer for
         return 0
     answer = None
     if isinstance(event, dict):

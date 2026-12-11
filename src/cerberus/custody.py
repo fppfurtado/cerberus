@@ -115,9 +115,11 @@ def _holder(connection: str, path: Path) -> dict[str, object]:
 
 
 def _hook_match_naming_protected_paths(connections) -> list[dict[str, str]]:
-    """``hook_match`` strings that name a path the hook already protects (Spec v1.7). Reported, not
-    unclean: the path rule covers them with boundaries, while a substring denies every command that
-    merely mentions the name."""
+    """Bare ``hook_match`` names (no ``/``) of a path the hook already protects (Spec v1.7): the last
+    component of a protected path or of a file under a protected directory. Reported, not unclean: the
+    path rule covers the holder at word boundaries, while a substring denies every command that merely
+    mentions the name. A string with a ``/`` is left alone: it can catch a spelling the path rule does
+    not see (a path relative to the home directory)."""
     protected = [default_passfile()]
     for conn in connections.values():
         protected.append(conn.passfile)
@@ -134,7 +136,9 @@ def _hook_match_naming_protected_paths(connections) -> list[dict[str, str]]:
     for conn in connections.values():
         for string in conn.hook_match:
             text = string.strip()
-            hit = next((p for name, p in named if text and (text == name or str(p).endswith(text))), None)
+            if not text or "/" in text:
+                continue
+            hit = next((p for name, p in named if text == name), None)
             if hit is not None:
                 found.append({"connection": conn.name, "string": string, "path": str(hit)})
     return found

@@ -370,12 +370,31 @@ deny_relations = ["s.r"]
     assert config.load("x").columns == {"s.t": frozenset({"a"})}
 
 
-@pytest.mark.parametrize("encoding", ["SQL_ASCII", "sql_ascii", "SQL-ASCII", "SqlAscii"])
+@pytest.mark.parametrize("encoding", ["SQL_ASCII", "sql_ascii", "SQL-ASCII", "SqlAscii", "auto", "AUTO"])
 def test_sql_ascii_is_refused_as_a_client_encoding(home: Path, encoding: str) -> None:
     write_connections(home, BASE + f'client_encoding = "{encoding}"\n')
     with pytest.raises(Refusal) as exc:
         config.load_all()
-    assert exc.value.rule == "config.invalid" and "SQL_ASCII" in exc.value.detail
+    assert exc.value.rule == "config.invalid" and "SQL_ASCII or auto" in exc.value.detail
+
+
+@pytest.mark.parametrize(
+    "body",
+    ['[[connection.x]]\nhost = "h"\n', 'connection.x = 5\n', '[connection]\nx = 1\n'],
+    ids=["array-of-tables", "integer", "scalar-in-connection"],
+)
+def test_a_connection_that_is_not_a_table_is_invalid(home: Path, body: str) -> None:
+    write_connections(home, body)
+    with pytest.raises(Refusal) as exc:
+        config.load_all()
+    assert exc.value.rule == "config.invalid"
+
+
+def test_a_connections_file_not_in_utf8_is_invalid(home: Path) -> None:
+    (home / ".config" / "cerberus" / "connections.toml").write_bytes(BASE.encode() + b"# caf\xe9\n")
+    with pytest.raises(Refusal) as exc:
+        config.load_all()
+    assert exc.value.rule == "config.invalid" and "UTF-8" in exc.value.detail
 
 
 def test_doctor_reports_a_hook_match_string_that_names_a_protected_path_and_stays_clean(
@@ -391,10 +410,10 @@ def test_doctor_reports_a_hook_match_string_that_names_a_protected_path_and_stay
     path = home / ".config" / "cerberus" / "connections.toml"
     path.write_text(path.read_text().replace("[connection.synth]", (
         '[connection.synth]\nhook_match = ["run-vendor-scripts ", "network.env", "tool.cred", '
-        f'".config/vendor-scripts", "unrelated-name"]\ndeny_paths = ["{holder_dir}", "{cred}"]'), 1))
+        f'".config/vendor-scripts", "unrelated-name", "env", "ork.env", "pass"]\n'
+        f'deny_paths = ["{holder_dir}", "{cred}"]'), 1))
     register_hook(home)
     code, report, raw = run_doctor(capsys)
     assert code == 0 and report["clean"] is True, raw
     flagged = {(f["string"], f["path"]) for f in report["hook_match_naming_protected_paths"]}
-    assert flagged == {("network.env", str(holder_dir / "network.env")), ("tool.cred", str(cred)),
-                       (".config/vendor-scripts", str(holder_dir))}
+    assert flagged == {("network.env", str(holder_dir / "network.env")), ("tool.cred", str(cred))}

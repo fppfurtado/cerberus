@@ -10,7 +10,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 - Configuration: an unknown key in `connections.toml` (top level, connection or `policy`) is refused as
   `config.invalid`, naming it; a misspelled policy key no longer turns the policy off (#15).
-  `client_encoding = "SQL_ASCII"` is refused. The `passfile`/`deny_paths` messages now say a bare `~` is
+  `client_encoding` `SQL_ASCII` or `auto` is refused, and so is a connection that is not a table or a file
+  that is not UTF-8. The `passfile`/`deny_paths` messages now say a bare `~` is
   accepted, as it always was.
 - Hook: an event it cannot read, or a failure inside it, is denied for a tool it serves and answers
   nothing otherwise, never with a traceback; a `Read`/`Edit` whose path is not a string was let through
@@ -23,7 +24,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 
 ### Added
 
-- `doctor` lists `hook_match` strings that name a path the hook already protects
+- `doctor` lists bare `hook_match` names of a path the hook already protects
   (`hook_match_naming_protected_paths`), which deny every command that merely mentions the name (#19).
 
 ## [0.1.0] - 2026-11-19

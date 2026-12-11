@@ -76,8 +76,8 @@ allow_functions = ["app.normalize"]     # functions defined outside pg_catalog t
   is a file, or a directory whose every file counts.
 - **Unknown keys are refused** (`config.invalid`, naming the key), at the top of the file, in a
   connection and in its `policy` table: a misspelled policy key would otherwise turn that policy off.
-- **`client_encoding`** may not be `SQL_ASCII`, which names no encoding; cerberus reads every value and
-  catalog name as text in the declared encoding.
+- **`client_encoding`** may not be `SQL_ASCII`, which names no encoding, or `auto`, which takes the
+  caller's locale; cerberus reads every value and catalog name as text in the declared encoding.
 - **Policy names are exact**: `schema.table`, unquoted identifiers in lower case. A name that is not a
   relation on the server is refused (`policy.key-unresolved`). A table under `policy.columns` exposes only
   its listed columns; a column added to it later stays unreadable until listed. Partitions and inheritance
@@ -159,7 +159,7 @@ Checks custody and deployment without printing a secret, and exits `1` when anyt
   `disableAllHooks: true`, or when managed settings set `allowManagedHooksOnly: true` while the hook is
   registered in user settings.
 
-It also lists, under `hook_match_naming_protected_paths`, each `hook_match` string that names a path the
+It also lists, under `hook_match_naming_protected_paths`, each bare `hook_match` name (no `/`) of a path the
 hook already protects (a holder's file or directory). That does not make the report unclean: the path rule
 already covers the holder, at word boundaries, while the substring denies every command that merely
 mentions the name. Remove such a string from `hook_match`.
@@ -186,10 +186,10 @@ password file path. With a connections file that is missing or not TOML, only th
 path stays protected; with one that parses but holds an invalid declaration, the hook still denies on every
 host, `hook_match` string and path it can read.
 
-An event the hook cannot read (a tool input that is not an object, a command or path that is not a
-string, no tool name, a `Grep` with neither a path nor a working directory), or a failure inside the hook,
-is denied for a tool it serves, saying the call could not be checked; for any other tool or event it gets
-no answer.
+An event the hook cannot read (a tool input present and not an object, a command or path that is not a
+string, no tool name, a `Grep` with neither a path nor a working directory), or a failure while deciding
+it, is denied for a tool it serves, saying the call could not be checked; for any other tool or event it
+gets no answer. A connections file it cannot read, for any reason, never makes it deny every call.
 
 Register it for the pre-tool event on `Bash|Read|Edit|Write|NotebookEdit|Grep` and the failed-tool event on
 `Bash`, in user settings (`~/.claude/settings.json`):
