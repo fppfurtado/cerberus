@@ -39,7 +39,9 @@ counters survive a rollback, so it is refused as "not undone" under its own name
 psycopg's JSON loader decodes the bytes as UTF-8 whatever the client encoding is, so reading the plan
 (`EXPLAIN (FORMAT JSON)`) on a LATIN1 connection failed. `json` and `jsonb` are loaded as text, which
 psycopg decodes in the connection's encoding; cerberus parses the plan itself, and a JSON column in a result
-arrives as its text.
+arrives as its text. Amended into the Spec as v1.6 (#7): psycopg 3.3.10 fixed the loader
+(psycopg/psycopg#1504) and is the pin; loading as text stays for the output's sake, a JSON value returned
+as the server's text in both formats, so the driver's bug is no longer the reason.
 
 ## D6 — The denylist goes beyond the Spec's minimum
 

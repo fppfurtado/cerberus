@@ -3,7 +3,7 @@
 A guard between AI agents and confidential PostgreSQL databases.
 
 **Version 0.1.0.** The contract is [`specs/sensitive-database-source.spec.md`](specs/sensitive-database-source.spec.md)
-(v1.5); where this README and the Spec differ, the Spec wins. Changes: [`CHANGELOG.md`](CHANGELOG.md).
+(v1.6); where this README and the Spec differ, the Spec wins. Changes: [`CHANGELOG.md`](CHANGELOG.md).
 
 ## What it is
 
