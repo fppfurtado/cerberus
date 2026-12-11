@@ -114,12 +114,10 @@ def _load_leniently(protected: list[Path]) -> tuple[list[_Target], list[Path]]:
     except Exception:  # noqa: BLE001 — not TOML, not UTF-8, unreadable: only the default path
         return [], protected
     targets = []
-    for name, body in raw.items():
-        if not isinstance(body, dict):
-            continue
+    for name, body in raw:
         hosts, hook_match = tuple(_strings(body.get("host"))), tuple(_strings(body.get("hook_match")))
         if hosts or hook_match:
-            targets.append(_Target(str(name), hosts, hook_match, _pointer(str(name), None)))
+            targets.append(_Target(name, hosts, hook_match, _pointer(name, None)))
         protected.extend(Path(p).expanduser() for p in _strings(body.get("passfile"))
                          if config.is_anchored(p))
         protected.extend(Path(p).expanduser() for p in _strings(body.get("deny_paths"))

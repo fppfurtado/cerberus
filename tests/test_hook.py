@@ -450,3 +450,18 @@ def test_an_event_nested_past_the_parsers_depth_gets_no_answer_and_no_traceback(
     proc = subprocess.run([CERBERUS, "hook", "claude-code"], input=payload, env=dict(os.environ),
                           capture_output=True, text=True, timeout=60)
     assert proc.returncode == 0 and "Traceback" not in proc.stderr and proc.stdout.strip() == ""
+
+
+@pytest.mark.parametrize(
+    "shape",
+    ["[[connection.replica]]\n{body}", "connection = [{{ {inline} }}]\n"],
+    ids=["array-of-tables", "connection-array"],
+)
+def test_a_connection_in_an_array_still_has_its_strings_protected(home, shape) -> None:
+    body = f'host = "{HOST}"\nhook_match = ["alias-x"]\ndeny_paths = ["~/tools/wrapper.env"]\n'
+    inline = f'host = "{HOST}", hook_match = ["alias-x"], deny_paths = ["~/tools/wrapper.env"]'
+    (home / ".config" / "cerberus" / "connections.toml").write_text(shape.format(body=body, inline=inline))
+    assert "invalid" in denial(hook(pre_bash(f"psql -h {HOST}"))[1])
+    denial(hook(pre_bash("run alias-x"))[1])
+    denial(hook(pre_file("Read", str(home / "tools" / "wrapper.env")))[1])
+    assert hook(pre_bash("ls")) == (0, None)

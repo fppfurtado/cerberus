@@ -180,10 +180,20 @@ def _parse(name: str, raw: dict) -> Connection:
     )
 
 
-def load_raw_connections() -> dict:
-    """The ``[connection.NAME]`` tables as parsed TOML, unvalidated (the hook's fallback)."""
+def load_raw_connections() -> list[tuple[str, dict]]:
+    """Every table a connection could be read from, as parsed TOML, unvalidated (the hook's fallback):
+    ``[connection.NAME]``, each table of ``[[connection.NAME]]``, and each table of a ``connection``
+    array, named by its index (Spec v1.7: an invalid file still protects every string it shows)."""
     raw = _load_raw().get("connection", {})
-    return raw if isinstance(raw, dict) else {}
+    if isinstance(raw, list):
+        raw = {f"connection[{i}]": body for i, body in enumerate(raw)}
+    if not isinstance(raw, dict):
+        return []
+    found: list[tuple[str, dict]] = []
+    for name, body in raw.items():
+        bodies = body if isinstance(body, list) else [body]
+        found.extend((str(name), b) for b in bodies if isinstance(b, dict))
+    return found
 
 
 def load_all() -> dict[str, Connection]:

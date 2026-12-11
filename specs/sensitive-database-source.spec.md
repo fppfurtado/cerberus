@@ -363,7 +363,8 @@ rolled back, so no commit lands without its record and no refusal follows a comm
   **A broken connections file (v1.3).** A missing or unreadable file, or one that is not TOML, leaves only
   the default password file path protected. A file that parses as TOML but holds an invalid declaration
   (every `cerberus` command that reads it then refuses with `config.invalid`, `doctor` naming the error)
-  still protects what it shows: from each `[connection.NAME]` table the hook takes every non-empty string
+  still protects what it shows: from each `[connection.NAME]` table (v1.7: and each table inside a
+  `[[connection.NAME]]` or `connection` array) the hook takes every non-empty string
   it finds under `host` and `hook_match`, and every absolute or `~` string under `passfile` and
   `deny_paths`, ignoring other values. A shell denial on such a host names the connection and says the
   connections file is invalid, so no `cerberus` command works until it is fixed and `cerberus doctor`
