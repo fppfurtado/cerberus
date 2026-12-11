@@ -3,7 +3,7 @@
 A guard between AI agents and confidential PostgreSQL databases.
 
 **Version 0.1.0.** The contract is [`specs/sensitive-database-source.spec.md`](specs/sensitive-database-source.spec.md)
-(v1.7); where this README and the Spec differ, the Spec wins. Changes: [`CHANGELOG.md`](CHANGELOG.md).
+(v1.8); where this README and the Spec differ, the Spec wins. Changes: [`CHANGELOG.md`](CHANGELOG.md).
 
 ## What it is
 
@@ -182,14 +182,16 @@ answers only when one of its rules applies.
   same pointer as context.
 
 The protected paths are each connection's password file and `deny_paths` entries, plus the default
-password file path. With a connections file that is missing or not TOML, only the default password file
-path stays protected; with one that parses but holds an invalid declaration, the hook still denies on every
+password file path. With a connections file that is missing, unreadable or not TOML, only the default
+password file path stays protected; with one that parses but holds an invalid declaration, the hook still denies on every
 host, `hook_match` string and path it can read.
 
 An event the hook cannot read (a tool input present and not an object, a command or path that is not a
 string, no tool name, a `Grep` with neither a path nor a working directory), or a failure while deciding
 it, is denied for a tool it serves, saying the call could not be checked; for any other tool or event it
-gets no answer. A connections file it cannot read, for any reason, never makes it deny every call.
+gets no answer. A connections file it cannot read, for any reason, never makes it deny every call, and
+neither does a process with no home directory (no `HOME`, no passwd entry): the hook then protects what it
+can still locate, through `XDG_CONFIG_HOME` and absolute paths.
 
 Register it for the pre-tool event on `Bash|Read|Edit|Write|NotebookEdit|Grep` and the failed-tool event on
 `Bash`, in user settings (`~/.claude/settings.json`):
@@ -216,8 +218,8 @@ refusal issued after the guarantee was established; before that it is `null` and
 
 | Group | Rule | Refused when |
 |---|---|---|
-| Configuration | `config.missing` | there is no `connections.toml` |
-| | `config.invalid` | the file is not TOML, or a declaration is malformed |
+| Configuration | `config.missing` | there is no `connections.toml`, or no configuration directory to look in (no `XDG_CONFIG_HOME` and no home directory) |
+| | `config.invalid` | the file cannot be read or is not TOML, or a declaration is malformed |
 | | `config.unknown-connection` | no connection has the given name |
 | Custody | `custody.passfile-in-working-tree` | the password file resolves inside a git working tree |
 | Connection | `connection.failed` | the server cannot be reached or rejects the login |
