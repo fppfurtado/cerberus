@@ -197,8 +197,8 @@ allow_functions = ["schema.function", …]             # non-built-in functions 
  "columns": ["…"], "rows": [["…"]], "row_count": 0, "elapsed_ms": 0}
 ```
 
-A `json` or `jsonb` value is returned as the server's text, decoded in the connection's encoding, in both
-formats (v1.6).
+A `json` or `jsonb` column (or a domain over one) is returned as the server's text, decoded in the
+connection's encoding, in both formats; in an array or a record of them, each element is (v1.6).
 
 **Refusal**: `{"refused": true, "rule": "<rule id>", "detail": "<what and how to proceed>", "guarantee":
 {…}}`, exit status 3. A refusal never contains a row value. `guarantee` is present on every refusal issued
@@ -567,7 +567,8 @@ rolled back, so no commit lands without its record and no refusal follows a comm
   result object with rows and guarantee field and exit 0; a refusal SHALL print the refusal object and exit
   3"; "IF the connection is `writable`, THEN `query` SHALL refuse and name `run-script`"; `connections` lists
   name, class and bound and no host credential; v1.6: "WHEN a query returns a `json` or `jsonb` value, the
-  system SHALL return the server's text of it in both formats" (test: a LATIN1 database, an accented value) — depends on: SP-T5, SP-T6
+  system SHALL return the server's text of it in both formats" (test: a LATIN1 database, an accented value;
+arrays and records of them come as lists, as any array does) — depends on: SP-T5, SP-T6
 - SP-T8: `cerberus run-script` — implements PR10, PR4, PR5, PR6 — acceptance (EARS): "WHEN a script with an UPDATE and an
   embedded verification SELECT runs on a `writable` connection, the system SHALL return each statement's
   output and leave no committed change" (integration: a read before and after is equal); "WHEN a statement
