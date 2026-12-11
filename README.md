@@ -3,7 +3,7 @@
 A guard between AI agents and confidential PostgreSQL databases.
 
 **Version 0.1.0.** The contract is [`specs/sensitive-database-source.spec.md`](specs/sensitive-database-source.spec.md)
-(v1.6); where this README and the Spec differ, the Spec wins. Changes: [`CHANGELOG.md`](CHANGELOG.md).
+(v1.7); where this README and the Spec differ, the Spec wins. Changes: [`CHANGELOG.md`](CHANGELOG.md).
 
 ## What it is
 
@@ -56,6 +56,7 @@ client_encoding = "UTF8"         # optional; default UTF8
 search_path = ["app", "public"]  # optional; absent = the role's default
 passfile = "~/.config/cerberus/pgpass"  # optional; default: pgpass in the configuration directory
 hook_match = ["reports-db"]      # optional; extra strings that identify this connection in a command
+                                 # (a wrapper's name); a file holding the password goes in deny_paths
 deny_paths = ["~/.config/other-tool/credentials"]  # optional; other holders of this password
 
 [connection.reports.policy]
@@ -73,6 +74,10 @@ allow_functions = ["app.normalize"]     # functions defined outside pg_catalog t
 - **`passfile`** and every **`deny_paths`** entry must be absolute, `~`, or start with `~/`
   (`~otheruser/` is refused). A `deny_paths` entry
   is a file, or a directory whose every file counts.
+- **Unknown keys are refused** (`config.invalid`, naming the key), at the top of the file, in a
+  connection and in its `policy` table: a misspelled policy key would otherwise turn that policy off.
+- **`client_encoding`** may not be `SQL_ASCII`, which names no encoding; cerberus reads every value and
+  catalog name as text in the declared encoding.
 - **Policy names are exact**: `schema.table`, unquoted identifiers in lower case. A name that is not a
   relation on the server is refused (`policy.key-unresolved`). A table under `policy.columns` exposes only
   its listed columns; a column added to it later stays unreadable until listed. Partitions and inheritance
@@ -88,8 +93,8 @@ variable before connecting.
 ## Commands
 
 Exit status: `0` success, `1` a `doctor` report that is not clean, `2` a usage error (bad arguments),
-`3` a refusal. The hook answers in its output and exits `0`, also when the event is not JSON; an event it
-cannot handle ends it with a traceback and a non-zero status, and it then answers nothing.
+`3` a refusal. The hook answers in its output and exits `0`, also when the event is not JSON or cannot be
+read; it never prints a traceback.
 
 ### `cerberus query <connection> <sql> [--format json|table] [--verbose-errors]`
 
@@ -154,6 +159,11 @@ Checks custody and deployment without printing a secret, and exits `1` when anyt
   `disableAllHooks: true`, or when managed settings set `allowManagedHooksOnly: true` while the hook is
   registered in user settings.
 
+It also lists, under `hook_match_naming_protected_paths`, each `hook_match` string that names a path the
+hook already protects (a holder's file or directory). That does not make the report unclean: the path rule
+already covers the holder, at word boundaries, while the substring denies every command that merely
+mentions the name. Remove such a string from `hook_match`.
+
 ### `cerberus hook claude-code`
 
 A Claude Code hook: it reads the event on stdin and
@@ -161,8 +171,8 @@ answers only when one of its rules applies.
 
 - **Shell (`Bash`)**: denies a command that is not a `cerberus` invocation and names a declared
   connection's host or `hook_match` string, pointing to `cerberus query` (or `run-script` for a
-  `writable` connection). It also denies any command, a `cerberus` one included, that names a protected
-  path.
+  `writable` connection) and saying what matched (its host, or the `hook_match` string). It also denies
+  any command, a `cerberus` one included, that names a protected path, and names that path.
 - **File tools (`Read`, `Edit`, `Write`, `NotebookEdit`)**: denies a protected file or a path under a
   protected directory.
 - **`Grep`**: denies a search whose path (the working directory when it names none) is protected or
@@ -175,6 +185,11 @@ The protected paths are each connection's password file and `deny_paths` entries
 password file path. With a connections file that is missing or not TOML, only the default password file
 path stays protected; with one that parses but holds an invalid declaration, the hook still denies on every
 host, `hook_match` string and path it can read.
+
+An event the hook cannot read (a tool input that is not an object, a command or path that is not a
+string, no tool name, a `Grep` with neither a path nor a working directory), or a failure inside the hook,
+is denied for a tool it serves, saying the call could not be checked; for any other tool or event it gets
+no answer.
 
 Register it for the pre-tool event on `Bash|Read|Edit|Write|NotebookEdit|Grep` and the failed-tool event on
 `Bash`, in user settings (`~/.claude/settings.json`):
@@ -271,8 +286,10 @@ What cerberus does not stop, stated in full in the Spec's Cross-cutting section:
   directory, a script file, an un-normalized path, a quoted base apart from the rest, a path glued to an
   option or prefix, or a symlink named in the command. A short host or `hook_match` string matches as a
   substring and can deny unrelated commands. Tools other than those listed (an MCP or IDE server's) are not
-  checked. An event the hook cannot handle (a malformed tool input) ends it with an error, and the harness
-  then runs that tool call unchecked.
+  checked. The hook fails closed only once it runs: if it cannot start (its interpreter or installation is
+  broken), the harness reports a hook error and runs the tool call unchecked. Registering it with
+  `onFailure: "block"` would close that too, at the cost of blocking every served tool while the
+  installation stays broken; not done (Spec v1.7).
 - **`doctor`'s registration check** does not read project, local or plugin settings, so a directory whose
   project settings disable hooks runs without the hook while `doctor` reports clean. It reads matchers with
   Python's regular expressions, reads a command lexically (a segment that would not run still counts), and

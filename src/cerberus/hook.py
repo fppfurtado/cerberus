@@ -19,6 +19,9 @@ Protected paths (Spec v1.3): each connection's password file and ``deny_paths`` 
 default password file path always. A missing, unreadable or non-TOML connections file leaves only the
 default path protected; a TOML file with an invalid declaration still protects every string the hook
 can read from it. Anything the rules above do not select passes untouched.
+
+A denial says what matched (Spec v1.7). An event the hook cannot read, or a failure inside it, is denied
+for a tool it serves and answered with nothing otherwise; the hook never prints a traceback.
 """
 
 from __future__ import annotations
