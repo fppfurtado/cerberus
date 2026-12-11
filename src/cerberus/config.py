@@ -57,9 +57,9 @@ def config_dir() -> Path:
     base = xdg or (str(h / ".config") if (h := home()) else None)
     path = expand(base) if base else None
     if path is None:
-        why = ("XDG_CONFIG_HOME starts with ~" if xdg else "XDG_CONFIG_HOME is unset")
-        raise Refusal("config.missing", f"no configuration directory: {why} and the home directory cannot "
-                      "be determined")
+        why = ("XDG_CONFIG_HOME starts with a ~ whose home directory cannot be determined" if xdg else
+               "XDG_CONFIG_HOME is unset or empty and the home directory cannot be determined")
+        raise Refusal("config.missing", f"no configuration directory: {why}")
     return path / "cerberus"
 
 

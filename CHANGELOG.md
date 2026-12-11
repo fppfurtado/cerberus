@@ -20,8 +20,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
   path the command names (#19).
 - Configuration: a `connections.toml` that cannot be read (a directory, no read permission) is refused as
   `config.invalid`, naming the error class, instead of `internal.error`; `doctor` now says what is wrong.
-  With neither `XDG_CONFIG_HOME` nor a home directory (no `HOME`, no passwd entry), a command refuses with
-  `config.missing` saying so; with no home directory, a `~` path in a declaration is `config.invalid` (#27).
+  With no configuration directory (`XDG_CONFIG_HOME` unset or empty and no home directory — no `HOME`, no
+  passwd entry — or a `XDG_CONFIG_HOME` starting with a `~` that cannot be expanded), a command refuses
+  with `config.missing` saying why; with no home directory, a `~` path in a declaration is `config.invalid` (#27).
 - Hook: a process with no home directory no longer denies every call; it protects what it can still
   locate (#27).
 - `psycopg` pinned to 3.3.10, which decodes `json`/`jsonb` in the connection's encoding

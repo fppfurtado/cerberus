@@ -182,8 +182,8 @@ answers only when one of its rules applies.
   same pointer as context.
 
 The protected paths are each connection's password file and `deny_paths` entries, plus the default
-password file path. With a connections file that is missing, unreadable or not TOML, only the default
-password file path stays protected; with one that parses but holds an invalid declaration, the hook still denies on every
+password file path (when there is a configuration directory). With a connections file that is missing,
+unreadable or not TOML, only the default password file path stays protected; with one that parses but holds an invalid declaration, the hook still denies on every
 host, `hook_match` string and path it can read.
 
 An event the hook cannot read (a tool input present and not an object, a command or path that is not a
@@ -218,7 +218,7 @@ refusal issued after the guarantee was established; before that it is `null` and
 
 | Group | Rule | Refused when |
 |---|---|---|
-| Configuration | `config.missing` | there is no `connections.toml`, or no configuration directory to look in (no `XDG_CONFIG_HOME` and no home directory) |
+| Configuration | `config.missing` | there is no `connections.toml`, or no configuration directory to look in (`XDG_CONFIG_HOME` unset or empty and no home directory, or starting with a `~` that cannot be expanded) |
 | | `config.invalid` | the file cannot be read or is not TOML, or a declaration is malformed |
 | | `config.unknown-connection` | no connection has the given name |
 | Custody | `custody.passfile-in-working-tree` | the password file resolves inside a git working tree |

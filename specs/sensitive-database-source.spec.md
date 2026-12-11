@@ -106,9 +106,9 @@
   v1.7 → v1.8 (2026-12-11), from fppfurtado/cerberus#27. (1) Data model: a connections file that exists
   but cannot be read (a directory, no read permission) is `config.invalid`, naming the operating system's
   error class; v1.7 let the error escape as `internal.error`, so neither the command nor `doctor` said what
-  was wrong, against the v1.3 text that `doctor` names the error (reproduced). (2) A process with neither
-  `XDG_CONFIG_HOME` nor a home directory it can determine (no `HOME`, no passwd entry) has no
-  configuration directory: a command refuses with `config.missing` saying so, and a `passfile` or
+  was wrong, against the v1.3 text that `doctor` names the error (reproduced). (2) A process with no
+  configuration directory (`XDG_CONFIG_HOME` unset or empty and no home directory it can determine — no
+  `HOME`, no passwd entry — or `XDG_CONFIG_HOME` starting with a `~` it cannot expand): a command refuses with `config.missing` saying so, and a `passfile` or
   `deny_paths` entry starting with `~` is `config.invalid`, naming it. A configuration directory that is a
   file holds no connections file: `config.missing`. (3) Hook: with no home directory it
   protects what it can still locate and spells no path through `~` or `$HOME`; a path it is given with
@@ -233,8 +233,9 @@ declaration `config.invalid`, naming the key, and so does a `client_encoding` of
 PostgreSQL accepts), which names no encoding to decode text in, or `auto`, which takes the caller's locale
 (v1.7). So does a connection that is not one `[connection.NAME]` table, and a file that is not UTF-8.
 A file that exists but cannot be read (a directory, no read permission) is `config.invalid`, naming the
-operating system's error class (v1.8). A process with neither `XDG_CONFIG_HOME` nor a home directory it
-can determine has no configuration directory, and a command refuses with `config.missing` saying so; with
+operating system's error class (v1.8). A process has no configuration directory when `XDG_CONFIG_HOME` is
+unset or empty and it cannot determine a home directory, or when `XDG_CONFIG_HOME` starts with a `~` it
+cannot expand; a command then refuses with `config.missing` saying which; with
 no home directory, a `passfile` or `deny_paths` entry starting with `~` is `config.invalid`, naming it
 (v1.8).
 
@@ -379,7 +380,7 @@ rolled back, so no commit lands without its record and no refusal follows a comm
   this is text matching at the careless-agent level, not a boundary; the escapes known are listed in
   Cross-cutting. A path denial names the protected path the command names (v1.7).
   **A broken connections file (v1.3).** A missing or unreadable file, or one that is not TOML, leaves only
-  the default password file path protected. A file that parses as TOML but holds an invalid declaration
+  the default password file path protected (when there is a configuration directory, v1.8). A file that parses as TOML but holds an invalid declaration
   (every `cerberus` command that reads it then refuses with `config.invalid`, `doctor` naming the error)
   still protects what it shows: from each `[connection.NAME]` table (v1.7: and each table inside a
   `[[connection.NAME]]` or `connection` array) the hook takes every non-empty string
@@ -389,9 +390,9 @@ rolled back, so no commit lands without its record and no refusal follows a comm
   names the error; it points to no command. As in a valid file, a short host or `hook_match` string
   matches as a substring, so it may deny many commands; the hook errs toward denying.
   **No home directory (v1.8).** When the hook's process cannot determine a home directory (no `HOME` and
-  no passwd entry), it protects what it can still locate: with `XDG_CONFIG_HOME` set, the default password
-  file and the declaration's absolute paths (a `~` entry names no file, and makes the declaration invalid,
-  so the reading above applies); without it, there is no configuration directory and nothing to protect.
+  no passwd entry), it protects what it can still locate: with `XDG_CONFIG_HOME` an absolute path, the default
+  password file and the declaration's absolute paths (a `~` entry names no file, and makes the declaration
+  invalid, so the reading above applies); with no configuration directory (Data model), nothing.
   It spells no path through `~` or `$HOME`, and a path an event gives with `~` stays a literal name. A
   call that names nothing it protects gets no answer.
   Refusal with a pointer was
@@ -551,7 +552,8 @@ rolled back, so no commit lands without its record and no refusal follows a comm
   close that, but would also block every served tool, in every session, for as long as the installation
   stays broken; it is not used. Reopen if a hook failure is observed in use (a `PreToolUse` hook error
   naming cerberus in a session transcript). A connections file that is
-  missing, unreadable or not valid TOML leaves only the default password file path protected (every
+  missing, unreadable or not valid TOML leaves only the default password file path protected, when there is a
+  configuration directory (every
   `cerberus` command that reads it refuses then, and `doctor` names the error). `doctor`'s registration check does
   not see project, local or plugin settings, so a directory whose project settings disable hooks runs
   without the hook while `doctor` reports clean; and it reads a matcher's JavaScript regular expression
@@ -606,8 +608,8 @@ rolled back, so no commit lands without its record and no refusal follows a comm
   spellings of `SQL_ASCII`, and `auto`; a wrapper's name with a trailing space, a string with a `/`, an
   unrelated string and a bare character suffix of a holder's name, which SHALL NOT be listed); v1.8: "IF the
   connections file exists but cannot be read, THEN the system SHALL refuse as `config.invalid`, naming the
-  error class"; "IF neither `XDG_CONFIG_HOME` nor a home directory can be determined, THEN the system SHALL
-  refuse as `config.missing`, saying so"; "IF a `passfile` or `deny_paths` entry starts with `~` and no
+  error class"; "IF the process has no configuration directory, THEN the system SHALL
+  refuse as `config.missing`, saying why"; "IF a `passfile` or `deny_paths` entry starts with `~` and no
   home directory can be determined, THEN the system SHALL refuse the declaration as `config.invalid`,
   naming the entry" (tests: a directory and an unreadable file, through `connections` and `doctor`; no
   `HOME` and no passwd entry, with and without `XDG_CONFIG_HOME`; an absolute entry still read) — depends on: SP-T1

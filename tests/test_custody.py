@@ -497,4 +497,4 @@ def test_with_no_home_a_tilde_xdg_config_home_is_named_as_the_cause(
     monkeypatch.setenv("XDG_CONFIG_HOME", "~/cfg")
     with pytest.raises(Refusal) as exc:
         config.load_all()
-    assert exc.value.rule == "config.missing" and "XDG_CONFIG_HOME starts with ~" in exc.value.detail
+    assert exc.value.rule == "config.missing" and "XDG_CONFIG_HOME starts with a ~" in exc.value.detail
