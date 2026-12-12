@@ -25,7 +25,17 @@ def test_version_is_single_sourced():
 
 
 def test_changelog_has_an_entry_for_the_version():
-    assert f"## [{cerberus.__version__}]" in (ROOT / "CHANGELOG.md").read_text()
+    changelog = (ROOT / "CHANGELOG.md").read_text()
+    v = cerberus.__version__
+    assert re.search(rf"^## \[{re.escape(v)}\] - \d{{4}}-\d{{2}}-\d{{2}}$", changelog, re.M)
+    assert f"[{v}]: https://github.com/fppfurtado/cerberus/releases/tag/v{v}" in changelog
+
+
+def test_readme_states_the_version_and_installs_its_tag():
+    readme = (ROOT / "README.md").read_text()
+    v = cerberus.__version__
+    assert f"**Version {v}.**" in readme
+    assert re.findall(r"cerberus@v(\S+)", readme) == [v]
 
 
 def test_version_flag(capsys):

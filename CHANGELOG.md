@@ -27,6 +27,8 @@ Builds Spec v1.8 (v1.6, v1.7 and v1.8 since 0.1.0).
   with `config.missing` saying why; with no home directory, a `~` path in a declaration is `config.invalid` (#27).
 - Hook: a process with no home directory no longer denies every call; it protects what it can still
   locate (#27).
+- Hook: with a connections file that parses but holds an invalid declaration, the hook also takes the
+  strings of connection tables inside a `[[connection.NAME]]` or `connection` array; 0.1.0 skipped them.
 - `psycopg` pinned to 3.3.10, which decodes `json`/`jsonb` in the connection's encoding
   (psycopg/psycopg#1504, #7). cerberus keeps returning a value of either type as the server's text, now a
   stated choice (Spec v1.6) with its own test; the output does not change.
