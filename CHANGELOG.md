@@ -4,7 +4,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 [Semantic Versioning](https://semver.org/). The contract each version builds is
 [`specs/sensitive-database-source.spec.md`](specs/sensitive-database-source.spec.md).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-12
+
+Builds Spec v1.8 (v1.6, v1.7 and v1.8 since 0.1.0).
 
 ### Changed
 
@@ -64,4 +66,5 @@ on its case study (fppfurtado/iris#34).
 
 Listed in the README and, in full, in the Spec's Cross-cutting section.
 
+[0.2.0]: https://github.com/fppfurtado/cerberus/releases/tag/v0.2.0
 [0.1.0]: https://github.com/fppfurtado/cerberus/releases/tag/v0.1.0

@@ -21,7 +21,7 @@ NOT_RULES = {"connections.toml", "settings.json", "commits.jsonl", "managed-sett
 def test_version_is_single_sourced():
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
     assert "version" not in project and "version" in project["dynamic"]
-    assert cerberus.__version__ == "0.1.0"
+    assert cerberus.__version__ == "0.2.0"
 
 
 def test_changelog_has_an_entry_for_the_version():

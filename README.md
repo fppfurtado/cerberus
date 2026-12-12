@@ -2,7 +2,7 @@
 
 A guard between AI agents and confidential PostgreSQL databases.
 
-**Version 0.1.0.** The contract is [`specs/sensitive-database-source.spec.md`](specs/sensitive-database-source.spec.md)
+**Version 0.2.0.** The contract is [`specs/sensitive-database-source.spec.md`](specs/sensitive-database-source.spec.md)
 (v1.8); where this README and the Spec differ, the Spec wins. Changes: [`CHANGELOG.md`](CHANGELOG.md).
 
 ## What it is
@@ -30,7 +30,7 @@ known gaps are listed under [Residual risks](#residual-risks).
 Requires Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 
 ```
-uv tool install git+https://github.com/fppfurtado/cerberus@v0.1.0
+uv tool install git+https://github.com/fppfurtado/cerberus@v0.2.0
 cerberus --version
 ```
 
