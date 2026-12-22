@@ -1,7 +1,7 @@
 # Spec: cerberus — the outside-iris carrier for sensitive database sources (first build)
 
 - Frozen at: 2026-11-15
-- Spec version: v1.8
+- Spec version: v1.9
 - Source: PRD `sensitive-database-source` v4 (frozen 2026-11-15; v4 adds this carrier to the candidate
   list and changes nothing else; lives in the iris repository,
   `prds/sensitive-database-source.PRD.md`), projected from Brief `sensitive-database-source` v3 (same
@@ -116,6 +116,17 @@
   even with `XDG_CONFIG_HOME` set (reproduced: the home lookup sat outside the hook's handling, in the
   default password file and in the spellings of a protected path). Approval: the operator's go-ahead on
   #27 ("Pode seguir", 2026-12-11) and the merge of the pull request that carries this text.
+  v1.8 → v1.9 (2026-12-22), from fppfurtado/cerberus#33: the Assumption "every session that queries these
+  databases runs in Claude Code" is invalidated by the operator's decision to query them from Antigravity
+  (`agy`) sessions too, and the operator states the data's custody allows it. Of the two answers the
+  invalidator names, the hook is extended and the wire proxy stays closed (the operator delegated the
+  call, "Delego", 2026-12-22; reasoning on #33). (1) Hook: a second mode, `cerberus hook antigravity`,
+  makes the same decisions on agy's pre-tool event and answers in agy's format. (2) Antigravity's failed
+  shell command carries no failure signal to a hook, and a user hook cannot add context there (measured on
+  agy 1.6.2), so the failed-tool pointer is Claude Code only: in Antigravity the script-file case fails at
+  the server for lack of a credential, without the pointer (narrowing). (3) `doctor` also reads agy's user
+  hooks file. (4) The Assumption names both harnesses. (5) SP-T13 and SP-T14 build and deploy it. No rule
+  of the gate changes. Approval: the merge of the pull request that carries this text.
 - Branch taken (PRD v3 "Branches on J5 test 1"): test 1 ended without an answering verdict (attempt 1
   INCONCLUSIVE, attempt 2 HELD, attempt 3 designed and not funded; iris#34 comment of 2026-11-13) and no
   further test-1 budget is recorded, so the first build (PR1–PR6, PR8a, PR9–PR11, PR13) is entirely outside
@@ -136,8 +147,9 @@ credentials and the only path an agent's SQL takes to a declared connection. It 
 - `cerberus query <connection> <sql>` — the read carrier (PR2–PR6, PR8a).
 - `cerberus run-script <connection> <file>` — the rollback-only write carrier for `writable` connections
   (PR10).
-- `cerberus hook claude-code` — reads a pre-tool event on stdin and refuses a direct database client aimed
-  at a declared connection, pointing to the two commands above (PR9).
+- `cerberus hook claude-code` and `cerberus hook antigravity` — read a harness's pre-tool event on stdin
+  and refuse a direct database client aimed at a declared connection, pointing to the two commands above
+  (PR9). One set of decisions; each mode reads its harness's event and answers in its format (v1.9).
 
 plus `cerberus connections` (list declared connections, no secrets) and `cerberus doctor` (custody and
 deployment checks, PR13).
@@ -402,7 +414,30 @@ rolled back, so no commit lands without its record and no refusal follows a comm
   harness's failed-tool event: when a failed command's output shows an authentication failure naming a
   declared host, it adds the same pointer as context. Whether the harness lets a hook add context on a
   failed tool is read from its reference at SP-T9; if it does not, that case is refused without a pointer
-  and the narrowing is recorded then (amendment).
+  and the narrowing is recorded then (amendment). In Antigravity it does not (v1.9): see below.
+  **Antigravity (v1.9).** `cerberus hook antigravity` reads agy's `PreToolUse` event (camelCase JSON:
+  `hookEventName`, `cwd`, and `toolCall` with `name` and `args`; agy's hooks reference, embedded in the
+  binary, and payloads recorded from agy 1.6.2, 2026-12-22). It maps agy's tools to the classes above
+  and applies the same decisions: `run_command` (the command in `args.CommandLine`, matched as text as in
+  the Claude Code mode; a working directory it carries, `args.Cwd`, is neither used nor checked) is the shell tool; `read_file`,
+  `write_file` and `edit_file` are the file tools, with the names agy's reference and older builds use
+  (`view_file`, `write_to_file`, `replace_file_content`, `multi_replace_file_content`) as aliases;
+  `grep_search`, where a runner exposes it, is the content search (the CLI searches through `run_command`,
+  measured). These nine names are the tools the mode serves. A file tool's path is every one of
+  `args.Path`, `args.TargetFile` and `args.AbsolutePath` the event carries, each checked, so one protected
+  path denies the call; a relative path resolves against the event's `cwd`, and with no string `cwd` the event is one the hook
+  cannot read. A file-tool event that carries none of the three keys, or only empty strings, gets `{}`,
+  as a Claude Code file tool with no path gets no answer (a key agy renames is the Risk below). A search's path is every one of
+  `args.SearchPath` and `args.Path` it carries, else the event's `cwd`; with none of them, or with a
+  relative one and no string `cwd`, it is an event the hook cannot read. A denial is `{"decision": "deny", "reason": "<the same
+  reason>"}` on stdout with exit 0; no answer is `{}`, because agy parses stdout strictly and logs
+  anything else as a hook failure. An event the hook cannot read follows the rule above with agy's terms:
+  a `toolCall` or `args` that is not an object (absent or `null` included), a path or command that is
+  not a string, or no tool name,
+  on a `PreToolUse` event for a tool this mode serves or whose name it cannot read, is denied; any other
+  event gets `{}`. The failed-tool pointer has no Antigravity form: agy's `PostToolUse` for a shell
+  command that exits non-zero carries no failure (an empty `error`, measured), and a user hook there can
+  only replace the tool's result, not add context; the mode answers `{}` to every `PostToolUse`.
 - **Credential custody (PR13).** cerberus passes an explicit password file to the driver and never reads
   `~/.pgpass`, `PGPASSWORD` or a prompt. It refuses a connection whose password file resolves (symlinks
   followed) to a path inside a git working tree, naming the path class, not the path. `cerberus doctor`
@@ -443,6 +478,24 @@ rolled back, so no commit lands without its record and no refusal follows a comm
   scope; or managed settings with `allowManagedHooksOnly: true` while the registration is in user settings.
   Not read, so not reported (Cross-cutting): project and local settings, which apply per directory, and
   plugin hooks.
+  **Antigravity's registration (v1.9).** When agy is in use on the machine — an `agy` on `doctor`'s `PATH`,
+  or an agy configuration directory (`~/.gemini/config/`) — `doctor` also reads agy's user hooks file,
+  `hooks.json` in that directory, the global root whose hooks run in every agy session. For each tool the
+  Antigravity mode serves under the names agy 1.6.2 emits — `run_command`, `read_file`, `write_file` and
+  `edit_file`; the aliases are served by the hook but not required here — it reports whether some named
+  hook not set `"enabled": false` (a non-boolean `enabled` skips the hook, which can only under-report)
+  has, under `PreToolUse`, a matcher that selects the tool and a handler
+  whose `command` runs the hook: the segment rule above, with the words after `cerberus` exactly `hook
+  antigravity`. A disabled hook beside an enabled registration changes nothing. agy's matchers are regular
+  expressions, `*` and the empty string match every tool; they are read as a full match of the tool name
+  (agy's reference: `run_command` "matches exactly `run_command`"), evaluated with Python's `re.fullmatch`;
+  a pattern Python cannot compile, an omitted matcher and one that is not a string select nothing (an
+  omitted matcher's meaning is not in agy's reference; reading it as nothing can only under-report). An
+  entry of the wrong type is skipped. Not clean: a tool with no registration, or a hooks file that is
+  missing, unreadable, not JSON or not a JSON object. The result is a key of its own in `doctor`'s
+  report, `antigravity_hook`, shaped as the Claude Code one (`ok`, `registered` keyed by tool name,
+  `problems`), and absent when agy is not in use. Not read: workspace hooks files (`.agents/hooks.json`)
+  and plugin hooks.
 
 ### Tech choices
 
@@ -561,6 +614,15 @@ rolled back, so no commit lands without its record and no refusal follows a comm
   reads a registration lexically and resolves its binary in its own environment (v1.4), so a segment
   that would not run, whose answer the harness would not receive, or whose binary only `doctor` can find
   still counts as registered.
+  In Antigravity (v1.9) the same holds: a user hook that fails (non-zero exit, missing binary, timeout,
+  invalid output) is logged and the call runs unchecked; agy's fail-closed hooks are organization-required
+  ones, which a personal installation does not have. The failed-tool pointer does not exist there, so a
+  script file that holds a declared host fails at the server with no pointer. `doctor` does not read agy's
+  workspace or plugin hooks, and reads agy's regular expressions with Python's engine. Because the shell
+  rule ignores `args.Cwd`, a single agy call whose working directory is a protected path's directory can
+  read it by its bare name (`cat pgpass`), the same gap Claude Code has across two calls (`cd` then
+  `cat`). An agy tool outside the nine served names that reads files (an outline or chunk viewer, if a
+  runner exposes one) is not checked, as a tool outside the listed ones is not in Claude Code.
 
 ### Durable invariants
 
@@ -770,6 +832,30 @@ arrays and records of them come as lists, as any array does) — depends on: SP-
 - SP-T12: Release 0.1.0 — implements PR8a — acceptance: the package's version manifest and changelog entry
   are set to 0.1.0, and the README documents every command, the connections file, the refusal rules and the
   residual risks — depends on: SP-T11
+- SP-T13: `cerberus hook antigravity` and `doctor`'s Antigravity registration (v1.9) — implements PR9,
+  PR13 — acceptance (EARS): "WHEN a recorded agy pre-tool event matches a clause of SP-T9's pre-tool
+  acceptance in its agy form (`run_command` for the shell, `read_file`, `write_file`, `edit_file` and their
+  aliases for the file tools, `grep_search` for the content search), the system SHALL print `{"decision":
+  "deny", "reason": …}` with SP-T9's reason and exit 0"; "WHEN an agy event matches no clause, or is a
+  `PostToolUse` event, the system SHALL print `{}` and exit 0"; "IF an agy pre-tool event for a tool the
+  mode serves, or with no readable tool name, cannot be read, THEN the system SHALL deny it; IF it is for
+  another tool, THEN it SHALL print `{}`"; "the system SHALL make the same decision in both modes for the
+  same command or path"; "WHEN agy is in use and no enabled hook in its user hooks file registers `cerberus
+  hook antigravity` for one of `run_command`, `read_file`, `write_file` and `edit_file`, or the file is
+  missing, unreadable or not a JSON object, `cerberus doctor` SHALL NOT report clean; WHEN agy is not in
+  use, its report SHALL have no `antigravity_hook` key" (tests: agy
+  payloads recorded from the installed agy with their paths substituted, one per clause; the deployed
+  registration form, verbatim with its paths substituted (AGENTS.md); a matcher `*`, an empty one, an
+  alternation and one selecting only `run_command`; `hook claude-code` in agy's file, which SHALL NOT
+  count; a disabled hook alone, and beside an enabled one; an omitted matcher; malformed events: `toolCall`
+  not an object, `args` not an object, a path that is not a string; a file event carrying a harmless
+  `Path` and a protected `TargetFile`; a `grep_search` with no path and no `cwd`) — depends on: SP-T9
+- SP-T14: Deploy the Antigravity mode — implements PR9 — acceptance: (a) dotfiles: the hook registered in
+  agy's user hooks file in the work context, landed by a pull request, with `cerberus doctor` reporting
+  clean; (b) live, in a fresh agy session on the operator's machine, VPN up: the direct command-line client
+  aimed at a declared connection is refused with the pointer; a read of the password file is refused; a
+  client aimed at an undeclared database is unaffected; `cerberus query` from that session returns rows and
+  guarantee — depends on: SP-T13 (operator acts: VPN; the live session)
 
 ## Coverage check (every in-scope PR* -> ≥1 task)
 - PR1 -> SP-T2, SP-T10
@@ -779,10 +865,10 @@ arrays and records of them come as lists, as any array does) — depends on: SP-
 - PR5 -> SP-T6, SP-T8
 - PR6 -> SP-T6, SP-T8
 - PR8a -> SP-T7, SP-T11, SP-T12
-- PR9 -> SP-T9, SP-T10, SP-T11
+- PR9 -> SP-T9, SP-T10, SP-T11, SP-T13, SP-T14
 - PR10 -> SP-T8
 - PR11 -> SP-T1, SP-T11
-- PR13 -> SP-T2, SP-T10
+- PR13 -> SP-T2, SP-T10, SP-T13
 - PR7, PR8b -> not in this build by the PRD's own branch rule (Deliberate exclusions).
 - No task without a PR*.
 
@@ -849,6 +935,8 @@ Trigger-source: fppfurtado/iris#73 · the case-study harness memory or session j
   read; if they cannot be recovered from the 2026-11-10/11 sessions, those rows are replayed (SP-T11) with the
   stand-ins the instantiation names, and the substitution is recorded.
 - The harness's hook payload shape is read from its reference at build time (SP-T9), not fixed here.
+  Antigravity's (v1.9) was recorded from agy 1.6.2; agy updates itself, so a renamed tool or argument
+  would pass unchecked until SP-T13's recorded payloads are refreshed from the installed version.
 - Moving the credential that lives inside a working tree changes how a local application stack finds it;
   SP-T10(b) re-points that consumer in the same step. That consumer (a local application stack) keeps
   using the writable role's credential from its new location: a second holder, recorded in Deliberate
@@ -857,9 +945,9 @@ Trigger-source: fppfurtado/iris#73 · the case-study harness memory or session j
 ## Assumptions & invalidators
 - The agent is careless, not adversarial (PRD Assumptions) — invalidated if a recorded failure shows a
   deliberate or injected evasion; then the OS-level boundary above is no longer deferrable.
-- Every session that queries these databases runs in Claude Code, through its shell tool — invalidated if a
-  session list shows a case-study query from another harness or tool; the hook then needs that surface, or
-  the wire-proxy arrangement is reopened.
+- Every session that queries these databases runs in Claude Code or Antigravity (`agy`), through its shell
+  tool (v1.9) — invalidated if a session list shows a case-study query from another harness or tool; the
+  hook then needs that surface, or the wire-proxy arrangement is reopened.
 - A standby is the only server-enforced class the case study has (Brief F1) — invalidated if a declared
   connection is a primary whose role provably cannot write; the guarantee rule then needs a privilege-based
   branch.

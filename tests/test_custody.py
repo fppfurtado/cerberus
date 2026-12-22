@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -26,6 +27,11 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     monkeypatch.setattr(registration, "MANAGED_SETTINGS", (tmp_path / "managed-settings.json",))
+    # The developer's own agy would make doctor read agy's hooks (Spec v1.9): doctor does not find it here.
+    # PATH itself is left alone, since agy may share a directory with git or cerberus.
+    which = shutil.which
+    monkeypatch.setattr(registration.shutil, "which",
+                        lambda cmd, *a, **k: None if cmd == "agy" else which(cmd, *a, **k))
     return home
 
 
@@ -498,3 +504,41 @@ def test_with_no_home_a_tilde_xdg_config_home_is_named_as_the_cause(
     with pytest.raises(Refusal) as exc:
         config.load_all()
     assert exc.value.rule == "config.missing" and "XDG_CONFIG_HOME starts with a ~" in exc.value.detail
+
+
+def register_agy_hook(home: Path) -> None:
+    """The Antigravity registration (Spec v1.9), as the dotfiles hooks template writes it."""
+    hooks = {"cerberus": {"PreToolUse": [{"matcher": "*", "hooks": [
+        {"type": "command", "command": "cerberus hook antigravity", "timeout": 10}]}]}}
+    (home / ".gemini" / "config").mkdir(parents=True, exist_ok=True)
+    (home / ".gemini" / "config" / "hooks.json").write_text(json.dumps(hooks))
+
+
+def test_doctor_without_agy_has_no_antigravity_key(home: Path, cluster: Cluster, capsys) -> None:
+    write_secret_file(home / ".config" / "cerberus" / "pgpass", [pass_line(cluster)])
+    declare_primary(home, cluster)
+    register_hook(home)
+    code, report, raw = run_doctor(capsys)
+    assert code == 0 and report["clean"] is True, raw
+    assert "antigravity_hook" not in report
+
+
+def test_doctor_with_agy_in_use_and_no_registration_is_not_clean(home: Path, cluster: Cluster, capsys) -> None:
+    write_secret_file(home / ".config" / "cerberus" / "pgpass", [pass_line(cluster)])
+    declare_primary(home, cluster)
+    register_hook(home)
+    (home / ".gemini" / "config").mkdir(parents=True)
+    code, report, raw = run_doctor(capsys)
+    assert code != 0 and report["clean"] is False, raw
+    assert report["antigravity_hook"]["ok"] is False
+
+
+def test_doctor_with_agy_registered_is_clean(home: Path, cluster: Cluster, capsys) -> None:
+    write_secret_file(home / ".config" / "cerberus" / "pgpass", [pass_line(cluster)])
+    declare_primary(home, cluster)
+    register_hook(home)
+    register_agy_hook(home)
+    code, report, raw = run_doctor(capsys)
+    assert code == 0 and report["clean"] is True, raw
+    assert report["antigravity_hook"] == {
+        "ok": True, "registered": dict.fromkeys(registration.AGY_REQUIRED, True), "problems": []}

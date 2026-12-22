@@ -14,7 +14,7 @@ from cerberus.cli import main
 ROOT = Path(__file__).resolve().parent.parent
 # Every dotted lower-case literal in the package is a refusal rule unless it is one of these.
 RULE = re.compile(r"""["']([a-z][a-z0-9_]*\.[a-z0-9_-]+)["']""")
-NOT_RULES = {"connections.toml", "settings.json", "commits.jsonl", "managed-settings.json",
+NOT_RULES = {"connections.toml", "settings.json", "commits.jsonl", "managed-settings.json", "hooks.json",
              "policy.columns", "policy.deny_relations", "policy.allow_functions"}  # config keys
 
 

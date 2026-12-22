@@ -1,4 +1,5 @@
-"""`cerberus hook claude-code` — keep direct database clients off declared connections.
+"""`cerberus hook claude-code` and `cerberus hook antigravity` — keep direct database clients off
+declared connections.
 
 Reads one Claude Code hook event on stdin (shapes from the Claude Code hooks reference,
 https://code.claude.com/docs/en/hooks, read 2026-11-15 and 2026-11-19):
@@ -23,6 +24,11 @@ no path through ``~``. Anything the rules above do not select passes untouched.
 
 A denial says what matched (Spec v1.7). An event the hook cannot read, or a failure inside it, is denied
 for a tool it serves and answered with nothing otherwise; the hook never prints a traceback.
+
+The Antigravity mode (Spec v1.9) reads agy's ``PreToolUse`` event (camelCase: ``hookEventName``, ``cwd``,
+``toolCall.name``/``toolCall.args``; agy's hooks reference and payloads recorded from agy 1.6.2), maps it to
+the Claude Code shape above, makes the same decisions, and answers ``{"decision": "deny", "reason": …}`` or
+``{}``: agy parses stdout strictly, so it always gets a JSON object.
 """
 
 from __future__ import annotations
@@ -292,18 +298,118 @@ def _unchecked(event: dict, exc: Exception) -> dict | None:
                  "If it recurs, run `cerberus doctor` and report the class above")
 
 
-def main(stdin=None) -> int:
+# agy's tool names -> the Claude Code tool whose decisions they take (Spec v1.9): the names agy 1.6.2 emits
+# (`run_command`, `read_file`, `write_file`, `edit_file`), the ones its reference and older builds use, and
+# `grep_search` where a runner exposes it.
+AGY_TOOLS = {
+    "run_command": "Bash",
+    "read_file": "Read", "view_file": "Read",
+    "write_file": "Write", "write_to_file": "Write",
+    "edit_file": "Edit", "replace_file_content": "Edit", "multi_replace_file_content": "Edit",
+    "grep_search": "Grep",
+}
+_AGY_FILE_KEYS = ("Path", "TargetFile", "AbsolutePath")
+_AGY_SEARCH_KEYS = ("SearchPath", "Path")
+
+
+def _agy_strings(args: dict, keys: tuple[str, ...]) -> list[str]:
+    """Every non-empty path the event carries under ``keys``; a non-string one is unreadable."""
+    found = []
+    for key in keys:
+        value = args.get(key)
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            raise _Unreadable(f"{key} is not a string")
+        if value:
+            found.append(value)
+    return found
+
+
+def _agy_events(event: dict) -> list[dict]:
+    """The Claude Code-shaped events an agy event stands for: one per path it carries (Spec v1.9: each is
+    checked), one for a command, none for a tool or event the mode does not serve."""
+    if event.get("hookEventName") != "PreToolUse":
+        return []
+    call = event.get("toolCall")
+    if not isinstance(call, dict):
+        raise _Unreadable("toolCall is not an object")
+    name = call.get("name")
+    if not isinstance(name, str):
+        raise _Unreadable("toolCall.name is missing or not a string")
+    tool = AGY_TOOLS.get(name)
+    if tool is None:
+        return []
+    args = call.get("args")
+    if not isinstance(args, dict):  # absent or null is not an object either (Spec v1.9)
+        raise _Unreadable("toolCall.args is not an object")
+    cwd = event.get("cwd") if isinstance(event.get("cwd"), str) else None
+    base = {"hook_event_name": "PreToolUse", "tool_name": tool, "cwd": cwd}
+    if tool == "Bash":
+        command = args.get("CommandLine")
+        if command is not None and not isinstance(command, str):
+            raise _Unreadable("CommandLine is not a string")
+        return [{**base, "tool_input": {"command": command or ""}}]
+    if tool == "Grep":
+        paths = _agy_strings(args, _AGY_SEARCH_KEYS)
+        if any(not (config.expand(p) or Path(p)).is_absolute() for p in paths) and not cwd:
+            raise _Unreadable("a relative path and no working directory")
+        paths = paths or ([cwd] if cwd else [])
+        if not paths:
+            raise _Unreadable("no search path and no working directory")
+        return [{**base, "tool_input": {"path": p}} for p in paths]
+    paths = _agy_strings(args, _AGY_FILE_KEYS)
+    if any(not (config.expand(p) or Path(p)).is_absolute() for p in paths) and not cwd:
+        raise _Unreadable("a relative path and no working directory")
+    return [{**base, "tool_input": {"file_path": p}} for p in paths]
+
+
+def _agy_answer(claude_answer: dict | None) -> dict:
+    if claude_answer is None:
+        return {}
+    reason = claude_answer["hookSpecificOutput"]["permissionDecisionReason"]
+    return {"decision": "deny", "reason": reason}
+
+
+def decide_antigravity(event: dict) -> dict:
+    """The Antigravity mode's answer for one agy event: a deny, or ``{}`` (Spec v1.9)."""
+    for each in _agy_events(event):
+        answer = decide(each)
+        if answer is not None:
+            return _agy_answer(answer)
+    return {}
+
+
+def _unchecked_antigravity(event: dict, exc: Exception) -> dict:
+    """An agy event the hook could not check: denied on a pre-tool event for a served tool, or whose tool
+    name it cannot read; ``{}`` otherwise (Spec v1.9)."""
+    if event.get("hookEventName") != "PreToolUse":
+        return {}
+    call = event.get("toolCall")
+    name = call.get("name") if isinstance(call, dict) else None
+    if isinstance(name, str) and name not in AGY_TOOLS:
+        return {}
+    return _agy_answer(_deny(f"cerberus could not check this tool call ({type(exc).__name__}), so it is "
+                             "refused. If it recurs, run `cerberus doctor` and report the class above"))
+
+
+def main(stdin=None, harness: str = "claude-code") -> int:
     stream = stdin or sys.stdin
+    agy = harness == "antigravity"
     try:
         event = json.load(stream)
     except Exception:  # noqa: BLE001 — not JSON, too deep, unreadable: no tool to answer for
+        if agy:
+            print("{}")
         return 0
     answer = None
     if isinstance(event, dict):
         try:
-            answer = decide(event)
+            answer = decide_antigravity(event) if agy else decide(event)
         except Exception as exc:  # noqa: BLE001 — Spec v1.7: never a traceback, fail closed on a served tool
-            answer = _unchecked(event, exc)
+            answer = _unchecked_antigravity(event, exc) if agy else _unchecked(event, exc)
+    elif agy:
+        answer = {}
     if answer is not None:
         print(json.dumps(answer))
     return 0

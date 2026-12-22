@@ -174,9 +174,10 @@ def doctor() -> dict[str, object]:
     sharing = sorted({e.host for e in pgpass if e.password in custody_passwords})
     holders = [_holder(conn.name, path) for conn in connections.values() for path in conn.deny_paths]
     hook = registration.report()
+    agy_hook = registration.agy_report()
     clean = (all(p["ok"] for p in passfiles) and all(h["ok"] for h in holders) and not still_in_pgpass
-             and not sharing and hook["ok"])
-    return {
+             and not sharing and hook["ok"] and (agy_hook is None or agy_hook["ok"]))
+    report = {
         "clean": clean,
         "passfiles": passfiles,
         "connections_in_pgpass": still_in_pgpass,
@@ -185,3 +186,6 @@ def doctor() -> dict[str, object]:
         "hook": hook,
         "hook_match_naming_protected_paths": _hook_match_naming_protected_paths(connections),
     }
+    if agy_hook is not None:
+        report["antigravity_hook"] = agy_hook
+    return report

@@ -1,4 +1,5 @@
-"""Whether the Claude Code hook is registered for every event and tool it serves (Spec v1.3, PR13).
+"""Whether the Claude Code hook is registered for every event and tool it serves (Spec v1.3, PR13), and,
+where agy is in use, whether its user hooks file registers the Antigravity mode (Spec v1.9).
 
 Reads the two settings scopes that apply to every session of the user: the user settings
 (``settings.json`` in ``$CLAUDE_CONFIG_DIR``, ``~/.claude`` when unset) and the managed settings file.
@@ -60,13 +61,13 @@ def matcher_selects(matcher: object, tool: str) -> bool:
         return False
 
 
-def runs_hook(command: object) -> bool:
-    """True when a segment of ``command`` runs ``cerberus hook claude-code`` (Spec v1.4)."""
+def runs_hook(command: object, harness: str = "claude-code") -> bool:
+    """True when a segment of ``command`` runs ``cerberus hook <harness>`` (Spec v1.4, v1.9)."""
     if not isinstance(command, str):
         return False
     for segment in SEGMENT_SPLIT.split(command):
         words = program_words(segment)
-        if words[:1] and Path(words[0]).name == "cerberus" and words[1:] == ["hook", "claude-code"]:
+        if words[:1] and Path(words[0]).name == "cerberus" and words[1:] == ["hook", harness]:
             if _executable(words[0]):
                 return True
     return False
@@ -131,3 +132,86 @@ def report() -> dict[str, object]:
     if missing:
         problems.append("not registered for " + ", ".join(missing))
     return {"ok": not problems, "registered": pairs, "problems": problems}
+
+
+# ---- Antigravity (Spec v1.9) -------------------------------------------------------------------------------
+# The names agy 1.6.2 emits for the tools the Antigravity mode serves; the hook also serves their aliases,
+# which doctor does not require.
+AGY_REQUIRED = ("run_command", "read_file", "write_file", "edit_file")
+
+
+def agy_config_dir() -> Path:
+    return Path.home() / ".gemini" / "config"
+
+
+def agy_in_use() -> bool:
+    """agy is in use when it is on PATH or its configuration directory exists (Spec v1.9)."""
+    if shutil.which("agy") is not None:
+        return True
+    try:
+        return agy_config_dir().is_dir()
+    except (RuntimeError, KeyError):
+        return False  # no home directory: no configuration directory to find
+    except OSError:
+        return True  # it exists but cannot be inspected: report it, unreadable (Python 3.12 raises EACCES)
+
+
+def agy_matcher_selects(matcher: object, tool: str) -> bool:
+    """agy's matcher: a regular expression read as a full match; `*` and "" match every tool; an omitted,
+    non-string or uncompilable one selects nothing (Spec v1.9)."""
+    if not isinstance(matcher, str):
+        return False
+    if matcher in ("", "*"):
+        return True
+    try:
+        return re.fullmatch(matcher, tool) is not None
+    except re.error:
+        return False
+
+
+def _agy_registered(hooks: dict) -> set[str]:
+    found: set[str] = set()
+    for spec in hooks.values():
+        if not isinstance(spec, dict):
+            continue
+        enabled = spec.get("enabled", True)
+        if enabled is not True:  # `false` disables; a non-boolean skips the hook (Spec v1.9)
+            continue
+        groups = spec.get("PreToolUse")
+        if not isinstance(groups, list):
+            continue
+        for group in groups:
+            if not isinstance(group, dict):
+                continue
+            entries = group.get("hooks")
+            if not isinstance(entries, list) or not any(
+                isinstance(h, dict) and h.get("type", "command") == "command"
+                and runs_hook(h.get("command"), "antigravity")
+                for h in entries
+            ):
+                continue
+            found.update(t for t in AGY_REQUIRED if agy_matcher_selects(group.get("matcher"), t))
+    return found
+
+
+def agy_report() -> dict[str, object] | None:
+    """The Antigravity registration, or None when agy is not in use (Spec v1.9)."""
+    if not agy_in_use():
+        return None
+    problems: list[str] = []
+    try:
+        path = agy_config_dir() / "hooks.json"
+    except (RuntimeError, KeyError):
+        problems.append("no home directory, so agy's hooks file (~/.gemini/config/hooks.json) cannot be located")
+        return {"ok": False, "registered": dict.fromkeys(AGY_REQUIRED, False), "problems": problems}
+    hooks, err = _read(path)
+    if err:
+        problems.append(err)
+    elif hooks is None:
+        problems.append(f"{path}: missing")
+    found = _agy_registered(hooks) if hooks else set()
+    registered = {tool: tool in found for tool in AGY_REQUIRED}
+    missing = [t for t, ok in registered.items() if not ok]
+    if missing and not problems:
+        problems.append("not registered for " + ", ".join(missing))
+    return {"ok": not problems, "registered": registered, "problems": problems}

@@ -528,3 +528,245 @@ def test_a_connections_file_that_cannot_be_read_still_protects_the_default_passw
     denial(hook(pre_file("Read", str(home / ".config" / "cerberus" / "pgpass")))[1])
     assert hook(pre_bash(f"psql -h {HOST}")) == (0, None)
     assert hook(pre_bash("ls")) == (0, None)
+
+
+# ---- SP-T13: `cerberus hook antigravity` (Spec v1.9) ------------------------------------------------------
+# Payloads recorded from agy 1.6.2 (2026-12-22) with their paths substituted: a `PreToolUse` event carries the
+# common fields below and `toolCall` with `name` and `args` (`CommandLine` for `run_command`, `Path` for the
+# file tools). A deny is `{"decision": "deny", "reason": …}`, no answer is `{}`, always on exit 0.
+
+AGY_COMMON = {
+    "artifactDirectoryPath": "/home/user/.gemini/antigravity-cli/brain/0b5d413a",
+    "conversationId": "0b5d413a", "rootConversationId": "0b5d413a",
+    "cwd": "/home/user/project", "hookEventName": "PreToolUse", "modelName": "gemini-4-neon-low",
+    "stepIdx": 3,
+    "transcriptPath": "/home/user/.gemini/antigravity-cli/brain/0b5d413a/.system_generated/logs/transcript_full.jsonl",
+    "workspacePaths": ["/home/user/project"],
+}
+
+
+def agy_call(name: str, args: object, **extra: object) -> dict:
+    return {**AGY_COMMON, "toolCall": {"args": args, "id": "call_1", "name": name}, **extra}
+
+
+def agy_bash(command: str) -> dict:
+    return agy_call("run_command", {"CommandLine": command, "WaitMsBeforeAsync": 5000, "toolSummary": "x"})
+
+
+def agy_hook(event: dict | str) -> tuple[int, dict, str]:
+    payload = event if isinstance(event, str) else json.dumps(event)
+    proc = subprocess.run([CERBERUS, "hook", "antigravity"], input=payload, env=dict(os.environ),
+                          capture_output=True, text=True, timeout=30)
+    return proc.returncode, json.loads(proc.stdout), proc.stderr
+
+
+def agy_denial(result: tuple[int, dict, str]) -> str:
+    code, answer, stderr = result
+    assert code == 0 and stderr == ""
+    assert set(answer) == {"decision", "reason"} and answer["decision"] == "deny"
+    return answer["reason"]
+
+
+def test_agy_direct_client_is_denied_with_the_same_reason_as_claude_code(home) -> None:
+    command = f"psql -h {HOST} -d inventory -c 'select 1'"
+    reason = agy_denial(agy_hook(agy_bash(command)))
+    assert reason == denial(hook(pre_bash(command))[1])
+    assert "cerberus query replica" in reason
+
+
+def test_agy_writable_connection_points_to_run_script(home) -> None:
+    assert "cerberus run-script scratch" in agy_denial(agy_hook(agy_bash(f"psql -h {WRITABLE_HOST} -f c.sql")))
+
+
+@pytest.mark.parametrize("command", [f"cerberus query replica 'select 1 /* {HOST} */'", "ls -la", "false"])
+def test_agy_command_that_matches_nothing_gets_an_empty_object(home, command) -> None:
+    assert agy_hook(agy_bash(command)) == (0, {}, "")
+
+
+def test_agy_shell_naming_the_password_file_is_denied(home) -> None:
+    reason = agy_denial(agy_hook(agy_bash("cat ~/.config/cerberus/pgpass")))
+    assert "credential" in reason
+    assert reason == denial(hook(pre_bash("cat ~/.config/cerberus/pgpass"))[1])
+
+
+@pytest.mark.parametrize("tool", ["read_file", "write_file", "edit_file", "view_file", "write_to_file",
+                                  "replace_file_content", "multi_replace_file_content"])
+def test_agy_file_tools_on_the_password_file_are_denied(home, tool) -> None:
+    path = str(home / ".config" / "cerberus" / "pgpass")
+    assert "credential" in agy_denial(agy_hook(agy_call(tool, {"Path": path})))
+
+
+@pytest.mark.parametrize("key", ["TargetFile", "AbsolutePath"])
+def test_agy_every_path_key_is_checked(home, key) -> None:
+    args = {"Path": str(home / "notes.txt"), key: str(home / ".config" / "cerberus" / "pgpass")}
+    agy_denial(agy_hook(agy_call("write_file", args)))
+
+
+def test_agy_a_relative_path_resolves_against_the_event_cwd(home) -> None:
+    event = agy_call("read_file", {"Path": "pgpass"}, cwd=str(home / ".config" / "cerberus"))
+    agy_denial(agy_hook(event))
+
+
+def test_agy_a_deny_paths_holder_is_denied_and_a_harmless_file_passes(home) -> None:
+    agy_denial(agy_hook(agy_call("read_file", {"Path": str(home / "edge" / "cred")})))
+    assert agy_hook(agy_call("read_file", {"Path": str(home / "notes.txt")})) == (0, {}, "")
+
+
+def test_agy_file_event_with_no_path_key_gets_an_empty_object(home) -> None:
+    assert agy_hook(agy_call("read_file", {"Other": "x"})) == (0, {}, "")
+    assert agy_hook(agy_call("read_file", {"Path": ""})) == (0, {}, "")
+
+
+def test_agy_grep_search_over_a_directory_holding_the_password_file_is_denied(home) -> None:
+    agy_denial(agy_hook(agy_call("grep_search", {"SearchPath": str(home / ".config"), "Query": "x"})))
+    agy_denial(agy_hook(agy_call("grep_search", {"Query": "x"}, cwd=str(home))))
+    assert agy_hook(agy_call("grep_search", {"SearchPath": str(home / "tools" / "x"), "Query": "x"})) \
+        == (0, {}, "")
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        {**AGY_COMMON, "toolCall": "run_command"},
+        {**AGY_COMMON, "toolCall": {"args": {}, "id": "c"}},
+        agy_call("run_command", "psql"),
+        agy_call("run_command", {"CommandLine": ["psql"]}),
+        agy_call("read_file", {"Path": 7}),
+        agy_call("write_file", {"Path": "ok.txt", "TargetFile": 7}),
+        {k: v for k, v in agy_call("read_file", {"Path": "pgpass"}).items() if k != "cwd"},
+        {k: v for k, v in agy_call("grep_search", {"Query": "x"}).items() if k != "cwd"},
+    ],
+    ids=["toolCall-string", "no-name", "args-string", "command-list", "path-int", "second-key-int",
+         "relative-no-cwd", "search-no-path-no-cwd"],
+)
+def test_agy_unreadable_event_for_a_served_tool_is_denied(home, event) -> None:
+    assert "could not check" in agy_denial(agy_hook(event))
+
+
+def test_agy_unserved_tool_and_other_events_get_an_empty_object(home) -> None:
+    assert agy_hook(agy_call("browser_click", "not-an-object")) == (0, {}, "")
+    post = {**agy_bash(f"psql -h {HOST}"), "hookEventName": "PostToolUse", "error": ""}
+    assert agy_hook(post) == (0, {}, "")
+    assert agy_hook({**AGY_COMMON, "hookEventName": "SessionStart"}) == (0, {}, "")
+
+
+@pytest.mark.parametrize("payload", ["not json", "[1, 2]", "[" * 100000 + "]" * 100000])
+def test_agy_input_that_is_not_an_object_gets_an_empty_object(home, payload) -> None:
+    assert agy_hook(payload) == (0, {}, "")
+
+
+def test_agy_the_shell_cwd_argument_is_neither_used_nor_checked(home) -> None:
+    event = agy_call("run_command", {"CommandLine": "cat notes.txt", "Cwd": 7})
+    assert agy_hook(event) == (0, {}, "")
+
+
+# Correctness read of #34: null or absent args, a relative search with no cwd.
+@pytest.mark.parametrize("event", [
+    agy_call("read_file", None),
+    {**AGY_COMMON, "toolCall": {"id": "c", "name": "read_file"}},
+    {k: v for k, v in agy_call("grep_search", {"SearchPath": ".config"}).items() if k != "cwd"},
+], ids=["args-null", "args-absent", "relative-search-no-cwd"])
+def test_agy_review_unreadable_shapes_are_denied(home, event) -> None:
+    assert "could not check" in agy_denial(agy_hook(event))
+
+
+def test_agy_relative_search_resolves_against_the_event_cwd(home) -> None:
+    agy_denial(agy_hook(agy_call("grep_search", {"SearchPath": ".config"}, cwd=str(home))))
+
+
+# chain-check of #34: SP-T13 asks for an agy payload per SP-T9 pre-tool clause. Each case below runs the
+# same call through both modes and asserts the same decision: the agy mode's reason equals the Claude Code
+# mode's, and its `{}` stands where Claude Code gets no answer.
+
+def as_agy(event: dict) -> dict:
+    """The agy payload for a Claude Code pre-tool event, in agy 1.6.2's recorded shape."""
+    tool, ti = event["tool_name"], event["tool_input"]
+    if tool == "Bash":
+        call = ("run_command", {"CommandLine": ti["command"], "WaitMsBeforeAsync": 5000, "toolSummary": "x"})
+    elif tool == "Grep":
+        call = ("grep_search", {k: v for k, v in (("SearchPath", ti.get("path")), ("Query", "x")) if v})
+    else:
+        call = ({"Read": "read_file", "Edit": "edit_file", "Write": "write_file"}[tool],
+                {"Path": ti["file_path"]})
+    return agy_call(*call, cwd=event.get("cwd"))
+
+
+def same_in_both_modes(event: dict, run=None) -> str | None:
+    claude = (run or hook)(event)
+    agy = (run_agy_without_home if run else agy_hook)(as_agy(event), *(run.args if run else ()))
+    assert agy[0] == 0 and claude[0] == 0
+    if claude[1] is None:
+        assert agy[1] == {}, agy
+        return None
+    assert agy[1] == {"decision": "deny", "reason": denial(claude[1])}
+    return agy[1]["reason"]
+
+
+@pytest.mark.parametrize("command", [
+    "cd ~/tools && cat wrapper.env", "cat ~/tools/./wrapper.env", "ls ~/edge/", "grep -r x ~/edge",
+    "cat ~/tools/wrapper.envrc", "ls ~/.config/cerberus", "echo pgpass",
+])
+def test_agy_parent_directory_and_prefix_clauses_match_claude_code(home, command) -> None:
+    same_in_both_modes(pre_bash(command))
+
+
+@pytest.mark.parametrize("break_it", ["missing", "not-toml"])
+def test_agy_a_missing_or_non_toml_connections_file_matches_claude_code(home, break_it) -> None:
+    conns = home / ".config" / "cerberus" / "connections.toml"
+    conns.unlink() if break_it == "missing" else conns.write_text("not [valid toml")
+    assert same_in_both_modes(pre_bash(f"psql -h {HOST}")) is None
+    assert "credential" in same_in_both_modes(pre_file("Read", str(home / ".config" / "cerberus" / "pgpass")))
+    assert "credential" in same_in_both_modes(pre_bash("cat ~/.config/cerberus/pgpass"))
+
+
+def test_agy_an_invalid_declaration_matches_claude_code(home) -> None:
+    (home / ".config" / "cerberus" / "connections.toml").write_text(f"""
+[connection.replica]
+host = "{HOST}"
+port = "not-a-number"
+hook_match = ["inventory-replica-alias", 7]
+deny_paths = ["~/tools/wrapper.env", "relative/ignored"]
+""")
+    assert "invalid" in same_in_both_modes(pre_bash(f"psql -h {HOST}"))
+    same_in_both_modes(pre_bash("psql service=inventory-replica-alias"))
+    same_in_both_modes(pre_file("Read", str(home / "tools" / "wrapper.env")))
+    assert same_in_both_modes(pre_bash("ls")) is None
+
+
+def test_agy_a_deny_paths_only_holder_matches_claude_code(home) -> None:
+    for command in ("grep -c 'wrapper.env' tests/test_gate.py",
+                    "git commit -m 'docs: wrapper.env is read by the wrapper only'"):
+        assert same_in_both_modes(pre_bash(command)) is None, command
+    assert same_in_both_modes(pre_bash("cd ~/tools && cat wrapper.env")) is not None
+
+
+_NO_HOME_AGY = _NO_HOME.replace("hook.main()", "hook.main(harness='antigravity')")
+
+
+def run_agy_without_home(event: dict, xdg: Path | None) -> tuple[int, dict, str]:
+    env = {k: v for k, v in os.environ.items() if k not in ("HOME", "XDG_CONFIG_HOME")}
+    if xdg is not None:
+        env["XDG_CONFIG_HOME"] = str(xdg)
+    proc = subprocess.run([sys.executable, "-c", _NO_HOME_AGY], input=json.dumps(event), env=env,
+                          capture_output=True, text=True, timeout=30)
+    return proc.returncode, json.loads(proc.stdout), proc.stderr
+
+
+class _WithoutHome:
+    def __init__(self, xdg: Path | None) -> None:
+        self.args = (xdg,)
+
+    def __call__(self, event: dict) -> tuple[int, dict | None]:
+        code, answer, _ = hook_without_home(event, *self.args)
+        return code, answer
+
+
+@pytest.mark.parametrize("with_xdg", [False, True], ids=["no-config-dir", "xdg-set"])
+def test_agy_without_a_home_matches_claude_code(home, with_xdg) -> None:
+    xdg = home / ".config" if with_xdg else None
+    run = _WithoutHome(xdg)
+    for event in (pre_bash("echo hi"), pre_file("Read", "/etc/hostname")):
+        assert same_in_both_modes(event, run) is None
+    if with_xdg:
+        same_in_both_modes(pre_bash(f"psql -h {HOST}"), run)
+        same_in_both_modes(pre_file("Read", str(xdg / "cerberus" / "pgpass")), run)

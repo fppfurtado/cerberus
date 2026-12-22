@@ -176,3 +176,135 @@ def test_disable_all_hooks_in_managed_settings_is_not_ok(claude_dir: Path, tmp_p
 def test_disable_all_hooks_false_is_ok(claude_dir: Path) -> None:
     write(claude_dir / "settings.json", settings(disableAllHooks=False))
     assert registration.report()["ok"] is True
+
+
+# ---- SP-T13: doctor reads agy's user hooks file (Spec v1.9) -------------------------------------------------
+
+# The deployed form (dotfiles, SP-T14), verbatim with its paths substituted: agy parses stdout strictly, so the
+# guard prints `{}` when the binary is gone.
+AGY_DEPLOYED = ('test -x "{bin}" || {{ echo \'{{}}\'; exit 0; }}; exec "{bin}" hook antigravity')
+
+
+@pytest.fixture
+def agy_home(claude_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    home = tmp_path / "home"
+    (home / ".gemini" / "config").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    return home / ".gemini" / "config"
+
+
+def agy_hooks(matcher: object = "*", command: str = "cerberus hook antigravity", **spec: object) -> dict:
+    group: dict = {"hooks": [{"type": "command", "command": command, "timeout": 10}]}
+    if matcher is not None:
+        group["matcher"] = matcher
+    return {"cerberus": {"PreToolUse": [group], **spec}}
+
+
+def test_agy_not_in_use_reports_nothing(claude_dir: Path, tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    assert registration.agy_report() is None
+
+
+def test_agy_on_path_alone_counts_as_in_use(claude_dir: Path, tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    bin_dir = Path(registration.shutil.which("cerberus")).parent
+    (bin_dir / "agy").write_text("#!/bin/sh\n")
+    (bin_dir / "agy").chmod(0o755)
+    report = registration.agy_report()
+    assert report is not None and not report["ok"] and "missing" in report["problems"][0]
+
+
+@pytest.mark.parametrize("matcher", ["*", "", "run_command|read_file|write_file|edit_file", ".*_file|run_command"])
+def test_agy_every_tool_registered_is_ok(agy_home: Path, matcher: str) -> None:
+    write(agy_home / "hooks.json", agy_hooks(matcher))
+    assert registration.agy_report() == {"ok": True, "registered": dict.fromkeys(registration.AGY_REQUIRED, True),
+                                         "problems": []}
+
+
+def test_agy_the_deployed_guarded_form_counts(agy_home: Path, binary: Path) -> None:
+    write(agy_home / "hooks.json", agy_hooks("*", AGY_DEPLOYED.format(bin=binary)))
+    assert registration.agy_report()["ok"]
+
+
+def test_agy_the_deployed_form_with_its_binary_missing_does_not_count(agy_home: Path, tmp_path: Path) -> None:
+    write(agy_home / "hooks.json", agy_hooks("*", AGY_DEPLOYED.format(bin=tmp_path / "gone" / "cerberus")))
+    assert not registration.agy_report()["ok"]
+
+
+def test_agy_a_matcher_selecting_only_run_command_names_the_missing_tools(agy_home: Path) -> None:
+    write(agy_home / "hooks.json", agy_hooks("run_command"))
+    report = registration.agy_report()
+    assert not report["ok"] and report["registered"]["run_command"]
+    assert report["problems"] == ["not registered for read_file, write_file, edit_file"]
+
+
+def test_agy_a_matcher_is_a_full_match_not_a_substring(agy_home: Path) -> None:
+    write(agy_home / "hooks.json", agy_hooks("run"))
+    assert not any(registration.agy_report()["registered"].values())
+
+
+@pytest.mark.parametrize("matcher", [None, 7, "("])
+def test_agy_an_omitted_non_string_or_invalid_matcher_selects_nothing(agy_home: Path, matcher: object) -> None:
+    write(agy_home / "hooks.json", agy_hooks(matcher))
+    assert not registration.agy_report()["ok"]
+
+
+def test_agy_hook_claude_code_in_agy_file_does_not_count(agy_home: Path) -> None:
+    write(agy_home / "hooks.json", agy_hooks("*", "cerberus hook claude-code"))
+    assert not registration.agy_report()["ok"]
+
+
+@pytest.mark.parametrize("enabled", [False, "false", 0, None])
+def test_agy_a_disabled_or_non_boolean_enabled_hook_does_not_count(agy_home: Path, enabled: object) -> None:
+    write(agy_home / "hooks.json", agy_hooks(enabled=enabled))
+    assert not registration.agy_report()["ok"]
+
+
+def test_agy_a_disabled_hook_beside_an_enabled_one_is_ok(agy_home: Path) -> None:
+    data = agy_hooks()
+    data["cerberus-old"] = {**agy_hooks()["cerberus"], "enabled": False}
+    write(agy_home / "hooks.json", data)
+    assert registration.agy_report()["ok"]
+
+
+@pytest.mark.parametrize("content", ["not json", "[1]", None])
+def test_agy_a_missing_unparseable_or_non_object_file_is_not_ok(agy_home: Path, content: str | None) -> None:
+    if content is not None:
+        (agy_home / "hooks.json").write_text(content)
+    report = registration.agy_report()
+    assert not report["ok"] and report["problems"]
+
+
+def test_agy_entries_of_the_wrong_type_are_skipped(agy_home: Path) -> None:
+    data = {"junk": "x", "other": {"PreToolUse": "x"}, "more": {"PreToolUse": ["x", {"hooks": "x"}]},
+            **agy_hooks()}
+    write(agy_home / "hooks.json", data)
+    assert registration.agy_report()["ok"]
+
+
+def test_agy_on_path_with_no_home_is_not_ok_and_names_the_cause(claude_dir: Path, monkeypatch) -> None:
+    """Correctness read of #34: no home directory and agy on PATH used to raise out of doctor."""
+    bin_dir = Path(registration.shutil.which("cerberus")).parent
+    (bin_dir / "agy").write_text("#!/bin/sh\n")
+    (bin_dir / "agy").chmod(0o755)
+
+    def no_home() -> Path:
+        raise RuntimeError("Could not determine home directory.")
+
+    monkeypatch.setattr(registration.Path, "home", staticmethod(no_home))
+    report = registration.agy_report()
+    assert report["ok"] is False and "no home directory" in report["problems"][0]
+
+
+def test_agy_config_dir_that_cannot_be_inspected_counts_as_in_use(claude_dir: Path, tmp_path: Path,
+                                                                    monkeypatch) -> None:
+    """/code-review of #34: Python 3.12's is_dir re-raises EACCES; doctor must report, not raise."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+
+    def denied(self: Path) -> bool:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(registration.Path, "is_dir", denied)
+    assert registration.agy_in_use() is True
+    report = registration.agy_report()
+    assert report is not None and report["ok"] is False
