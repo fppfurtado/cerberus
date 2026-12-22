@@ -419,13 +419,15 @@ rolled back, so no commit lands without its record and no refusal follows a comm
   `hookEventName`, `cwd`, and `toolCall` with `name` and `args`; agy's hooks reference, embedded in the
   binary, and payloads recorded from agy 1.6.2, 2026-12-22). It maps agy's tools to the classes above
   and applies the same decisions: `run_command` (the command in `args.CommandLine`, matched as text as in
-  the Claude Code mode; a working directory it carries is not used) is the shell tool; `read_file`,
+  the Claude Code mode; a working directory it carries, `args.Cwd`, is neither used nor checked) is the shell tool; `read_file`,
   `write_file` and `edit_file` are the file tools, with the names agy's reference and older builds use
   (`view_file`, `write_to_file`, `replace_file_content`, `multi_replace_file_content`) as aliases;
   `grep_search`, where a runner exposes it, is the content search (the CLI searches through `run_command`,
-  measured). These eleven names are the tools the mode serves. A file tool's path is every one of
+  measured). These nine names are the tools the mode serves. A file tool's path is every one of
   `args.Path`, `args.TargetFile` and `args.AbsolutePath` the event carries, each checked, so one protected
-  path denies the call; a relative path resolves against the event's `cwd`. A search's path is every one of
+  path denies the call; a relative path resolves against the event's `cwd`, and with no string `cwd` the event is one the hook
+  cannot read. A file-tool event that carries none of the three keys, or only empty strings, gets `{}`,
+  as a Claude Code file tool with no path gets no answer (a key agy renames is the Risk below). A search's path is every one of
   `args.SearchPath` and `args.Path` it carries, else the event's `cwd`; with none of them it is an event
   the hook cannot read. A denial is `{"decision": "deny", "reason": "<the same
   reason>"}` on stdout with exit 0; no answer is `{}`, because agy parses stdout strictly and logs
@@ -480,7 +482,8 @@ rolled back, so no commit lands without its record and no refusal follows a comm
   `hooks.json` in that directory, the global root whose hooks run in every agy session. For each tool the
   Antigravity mode serves under the names agy 1.6.2 emits — `run_command`, `read_file`, `write_file` and
   `edit_file`; the aliases are served by the hook but not required here — it reports whether some named
-  hook not set `"enabled": false` has, under `PreToolUse`, a matcher that selects the tool and a handler
+  hook not set `"enabled": false` (a non-boolean `enabled` skips the hook, which can only under-report)
+  has, under `PreToolUse`, a matcher that selects the tool and a handler
   whose `command` runs the hook: the segment rule above, with the words after `cerberus` exactly `hook
   antigravity`. A disabled hook beside an enabled registration changes nothing. agy's matchers are regular
   expressions, `*` and the empty string match every tool; they are read as a full match of the tool name
