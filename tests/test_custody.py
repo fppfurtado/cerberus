@@ -27,16 +27,11 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     monkeypatch.setattr(registration, "MANAGED_SETTINGS", (tmp_path / "managed-settings.json",))
-    # The developer's own agy would make doctor read agy's hooks (Spec v1.9): keep it off PATH, and keep the
-    # cerberus that doctor resolves reachable from a directory of its own, since agy and cerberus may share one.
-    found = shutil.which("cerberus")
-    path = [d for d in os.environ.get("PATH", "").split(os.pathsep) if d and not (Path(d) / "agy").exists()]
-    if found:
-        own = tmp_path / "cerberus-bin"
-        own.mkdir()
-        (own / "cerberus").symlink_to(Path(found).resolve())  # a relative PATH entry would dangle
-        path.insert(0, str(own))
-    monkeypatch.setenv("PATH", os.pathsep.join(path))
+    # The developer's own agy would make doctor read agy's hooks (Spec v1.9): doctor does not find it here.
+    # PATH itself is left alone, since agy may share a directory with git or cerberus.
+    which = shutil.which
+    monkeypatch.setattr(registration.shutil, "which",
+                        lambda cmd, *a, **k: None if cmd == "agy" else which(cmd, *a, **k))
     return home
 
 

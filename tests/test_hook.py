@@ -672,3 +672,101 @@ def test_agy_review_unreadable_shapes_are_denied(home, event) -> None:
 
 def test_agy_relative_search_resolves_against_the_event_cwd(home) -> None:
     agy_denial(agy_hook(agy_call("grep_search", {"SearchPath": ".config"}, cwd=str(home))))
+
+
+# chain-check of #34: SP-T13 asks for an agy payload per SP-T9 pre-tool clause. Each case below runs the
+# same call through both modes and asserts the same decision: the agy mode's reason equals the Claude Code
+# mode's, and its `{}` stands where Claude Code gets no answer.
+
+def as_agy(event: dict) -> dict:
+    """The agy payload for a Claude Code pre-tool event, in agy 1.6.2's recorded shape."""
+    tool, ti = event["tool_name"], event["tool_input"]
+    if tool == "Bash":
+        call = ("run_command", {"CommandLine": ti["command"], "WaitMsBeforeAsync": 5000, "toolSummary": "x"})
+    elif tool == "Grep":
+        call = ("grep_search", {k: v for k, v in (("SearchPath", ti.get("path")), ("Query", "x")) if v})
+    else:
+        call = ({"Read": "read_file", "Edit": "edit_file", "Write": "write_file"}[tool],
+                {"Path": ti["file_path"]})
+    return agy_call(*call, cwd=event.get("cwd"))
+
+
+def same_in_both_modes(event: dict, run=None) -> str | None:
+    claude = (run or hook)(event)
+    agy = (run_agy_without_home if run else agy_hook)(as_agy(event), *(run.args if run else ()))
+    assert agy[0] == 0 and claude[0] == 0
+    if claude[1] is None:
+        assert agy[1] == {}, agy
+        return None
+    assert agy[1] == {"decision": "deny", "reason": denial(claude[1])}
+    return agy[1]["reason"]
+
+
+@pytest.mark.parametrize("command", [
+    "cd ~/tools && cat wrapper.env", "cat ~/tools/./wrapper.env", "ls ~/edge/", "grep -r x ~/edge",
+    "cat ~/tools/wrapper.envrc", "ls ~/.config/cerberus", "echo pgpass",
+])
+def test_agy_parent_directory_and_prefix_clauses_match_claude_code(home, command) -> None:
+    same_in_both_modes(pre_bash(command))
+
+
+@pytest.mark.parametrize("break_it", ["missing", "not-toml"])
+def test_agy_a_missing_or_non_toml_connections_file_matches_claude_code(home, break_it) -> None:
+    conns = home / ".config" / "cerberus" / "connections.toml"
+    conns.unlink() if break_it == "missing" else conns.write_text("not [valid toml")
+    assert same_in_both_modes(pre_bash(f"psql -h {HOST}")) is None
+    assert "credential" in same_in_both_modes(pre_file("Read", str(home / ".config" / "cerberus" / "pgpass")))
+    assert "credential" in same_in_both_modes(pre_bash("cat ~/.config/cerberus/pgpass"))
+
+
+def test_agy_an_invalid_declaration_matches_claude_code(home) -> None:
+    (home / ".config" / "cerberus" / "connections.toml").write_text(f"""
+[connection.replica]
+host = "{HOST}"
+port = "not-a-number"
+hook_match = ["inventory-replica-alias", 7]
+deny_paths = ["~/tools/wrapper.env", "relative/ignored"]
+""")
+    assert "invalid" in same_in_both_modes(pre_bash(f"psql -h {HOST}"))
+    same_in_both_modes(pre_bash("psql service=inventory-replica-alias"))
+    same_in_both_modes(pre_file("Read", str(home / "tools" / "wrapper.env")))
+    assert same_in_both_modes(pre_bash("ls")) is None
+
+
+def test_agy_a_deny_paths_only_holder_matches_claude_code(home) -> None:
+    for command in ("grep -c 'wrapper.env' tests/test_gate.py",
+                    "git commit -m 'docs: wrapper.env is read by the wrapper only'"):
+        assert same_in_both_modes(pre_bash(command)) is None, command
+    assert same_in_both_modes(pre_bash("cd ~/tools && cat wrapper.env")) is not None
+
+
+_NO_HOME_AGY = _NO_HOME.replace("hook.main()", "hook.main(harness='antigravity')")
+
+
+def run_agy_without_home(event: dict, xdg: Path | None) -> tuple[int, dict, str]:
+    env = {k: v for k, v in os.environ.items() if k not in ("HOME", "XDG_CONFIG_HOME")}
+    if xdg is not None:
+        env["XDG_CONFIG_HOME"] = str(xdg)
+    proc = subprocess.run([sys.executable, "-c", _NO_HOME_AGY], input=json.dumps(event), env=env,
+                          capture_output=True, text=True, timeout=30)
+    return proc.returncode, json.loads(proc.stdout), proc.stderr
+
+
+class _WithoutHome:
+    def __init__(self, xdg: Path | None) -> None:
+        self.args = (xdg,)
+
+    def __call__(self, event: dict) -> tuple[int, dict | None]:
+        code, answer, _ = hook_without_home(event, *self.args)
+        return code, answer
+
+
+@pytest.mark.parametrize("with_xdg", [False, True], ids=["no-config-dir", "xdg-set"])
+def test_agy_without_a_home_matches_claude_code(home, with_xdg) -> None:
+    xdg = home / ".config" if with_xdg else None
+    run = _WithoutHome(xdg)
+    for event in (pre_bash("echo hi"), pre_file("Read", "/etc/hostname")):
+        assert same_in_both_modes(event, run) is None
+    if with_xdg:
+        same_in_both_modes(pre_bash(f"psql -h {HOST}"), run)
+        same_in_both_modes(pre_file("Read", str(xdg / "cerberus" / "pgpass")), run)

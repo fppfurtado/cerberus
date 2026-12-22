@@ -618,7 +618,11 @@ rolled back, so no commit lands without its record and no refusal follows a comm
   invalid output) is logged and the call runs unchecked; agy's fail-closed hooks are organization-required
   ones, which a personal installation does not have. The failed-tool pointer does not exist there, so a
   script file that holds a declared host fails at the server with no pointer. `doctor` does not read agy's
-  workspace or plugin hooks, and reads agy's regular expressions with Python's engine.
+  workspace or plugin hooks, and reads agy's regular expressions with Python's engine. Because the shell
+  rule ignores `args.Cwd`, a single agy call whose working directory is a protected path's directory can
+  read it by its bare name (`cat pgpass`), the same gap Claude Code has across two calls (`cd` then
+  `cat`). An agy tool outside the nine served names that reads files (an outline or chunk viewer, if a
+  runner exposes one) is not checked, as a tool outside the listed ones is not in Claude Code.
 
 ### Durable invariants
 

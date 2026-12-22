@@ -146,11 +146,14 @@ def agy_config_dir() -> Path:
 
 def agy_in_use() -> bool:
     """agy is in use when it is on PATH or its configuration directory exists (Spec v1.9)."""
+    if shutil.which("agy") is not None:
+        return True
     try:
-        config_dir = agy_config_dir()
+        return agy_config_dir().is_dir()
     except (RuntimeError, KeyError):
-        config_dir = None
-    return shutil.which("agy") is not None or bool(config_dir and config_dir.is_dir())
+        return False  # no home directory: no configuration directory to find
+    except OSError:
+        return True  # it exists but cannot be inspected: report it, unreadable (Python 3.12 raises EACCES)
 
 
 def agy_matcher_selects(matcher: object, tool: str) -> bool:

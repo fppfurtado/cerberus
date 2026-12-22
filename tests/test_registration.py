@@ -294,3 +294,17 @@ def test_agy_on_path_with_no_home_is_not_ok_and_names_the_cause(claude_dir: Path
     monkeypatch.setattr(registration.Path, "home", staticmethod(no_home))
     report = registration.agy_report()
     assert report["ok"] is False and "no home directory" in report["problems"][0]
+
+
+def test_agy_config_dir_that_cannot_be_inspected_counts_as_in_use(claude_dir: Path, tmp_path: Path,
+                                                                    monkeypatch) -> None:
+    """/code-review of #34: Python 3.12's is_dir re-raises EACCES; doctor must report, not raise."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+
+    def denied(self: Path) -> bool:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(registration.Path, "is_dir", denied)
+    assert registration.agy_in_use() is True
+    report = registration.agy_report()
+    assert report is not None and report["ok"] is False
