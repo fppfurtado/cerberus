@@ -418,13 +418,16 @@ rolled back, so no commit lands without its record and no refusal follows a comm
   **Antigravity (v1.9).** `cerberus hook antigravity` reads agy's `PreToolUse` event (camelCase JSON:
   `hookEventName`, `cwd`, and `toolCall` with `name` and `args`; agy's hooks reference, embedded in the
   binary, and payloads recorded from agy 1.6.2, 2026-12-22). It maps agy's tools to the classes above
-  and applies the same decisions: `run_command` (the command in `args.CommandLine`, its working directory
-  `args.Cwd`, else the event's `cwd`) is the shell tool; `read_file`, `write_file` and `edit_file` (the
-  path in `args.Path`) are the file tools, with the names agy's reference and older builds use
-  (`view_file`, `write_to_file`, `replace_file_content`, `multi_replace_file_content`, path in
-  `args.Path`, `args.TargetFile` or `args.AbsolutePath`) as aliases; `grep_search`, where a runner exposes
-  it, is the content search, its path in `args.SearchPath` or `args.Path`, else the event's `cwd` (the CLI
-  searches through `run_command`, measured). A denial is `{"decision": "deny", "reason": "<the same
+  and applies the same decisions: `run_command` (the command in `args.CommandLine`, matched as text as in
+  the Claude Code mode; a working directory it carries is not used) is the shell tool; `read_file`,
+  `write_file` and `edit_file` are the file tools, with the names agy's reference and older builds use
+  (`view_file`, `write_to_file`, `replace_file_content`, `multi_replace_file_content`) as aliases;
+  `grep_search`, where a runner exposes it, is the content search (the CLI searches through `run_command`,
+  measured). These eleven names are the tools the mode serves. A file tool's path is every one of
+  `args.Path`, `args.TargetFile` and `args.AbsolutePath` the event carries, each checked, so one protected
+  path denies the call; a relative path resolves against the event's `cwd`. A search's path is every one of
+  `args.SearchPath` and `args.Path` it carries, else the event's `cwd`; with none of them it is an event
+  the hook cannot read. A denial is `{"decision": "deny", "reason": "<the same
   reason>"}` on stdout with exit 0; no answer is `{}`, because agy parses stdout strictly and logs
   anything else as a hook failure. An event the hook cannot read follows the rule above with agy's terms:
   a `toolCall` or `args` that is not an object, a path or command that is not a string, or no tool name,
@@ -475,14 +478,20 @@ rolled back, so no commit lands without its record and no refusal follows a comm
   **Antigravity's registration (v1.9).** When agy is in use on the machine — an `agy` on `doctor`'s `PATH`,
   or an agy configuration directory (`~/.gemini/config/`) — `doctor` also reads agy's user hooks file,
   `hooks.json` in that directory, the global root whose hooks run in every agy session. For each tool the
-  Antigravity mode serves at the pre-tool event — `run_command`, `read_file`, `write_file` and `edit_file`
-  — it reports whether a named hook not set `"enabled": false` has, under `PreToolUse`, a matcher that
-  selects the tool and a handler whose `command` runs the hook: the segment rule above, with the words
-  after `cerberus` exactly `hook antigravity`. agy's matchers are regular expressions, `*` and the empty
-  string match every tool; they are read as a full match of the tool name (agy's reference: `run_command`
-  "matches exactly `run_command`"), evaluated with Python's `re.fullmatch`; a pattern Python cannot compile
-  selects nothing. Not clean: a missing tool, or an unreadable or invalid hooks file. With agy not in use,
-  nothing of this is reported. Not read: workspace hooks files (`.agents/hooks.json`) and plugin hooks.
+  Antigravity mode serves under the names agy 1.6.2 emits — `run_command`, `read_file`, `write_file` and
+  `edit_file`; the aliases are served by the hook but not required here — it reports whether some named
+  hook not set `"enabled": false` has, under `PreToolUse`, a matcher that selects the tool and a handler
+  whose `command` runs the hook: the segment rule above, with the words after `cerberus` exactly `hook
+  antigravity`. A disabled hook beside an enabled registration changes nothing. agy's matchers are regular
+  expressions, `*` and the empty string match every tool; they are read as a full match of the tool name
+  (agy's reference: `run_command` "matches exactly `run_command`"), evaluated with Python's `re.fullmatch`;
+  a pattern Python cannot compile, an omitted matcher and one that is not a string select nothing (an
+  omitted matcher's meaning is not in agy's reference; reading it as nothing can only under-report). An
+  entry of the wrong type is skipped. Not clean: a tool with no registration, or a hooks file that is
+  missing, unreadable, not JSON or not a JSON object. The result is a key of its own in `doctor`'s
+  report, `antigravity_hook`, shaped as the Claude Code one (`ok`, `registered` keyed by tool name,
+  `problems`), and absent when agy is not in use. Not read: workspace hooks files (`.agents/hooks.json`)
+  and plugin hooks.
 
 ### Tech choices
 
@@ -823,14 +832,16 @@ arrays and records of them come as lists, as any array does) — depends on: SP-
   `PostToolUse` event, the system SHALL print `{}` and exit 0"; "IF an agy pre-tool event for a tool the
   mode serves, or with no readable tool name, cannot be read, THEN the system SHALL deny it; IF it is for
   another tool, THEN it SHALL print `{}`"; "the system SHALL make the same decision in both modes for the
-  same command or path"; "WHEN agy is in use and its user hooks file lacks a registration of `cerberus
-  hook antigravity` for a served tool, or sets the hook `"enabled": false`, or cannot be read, `cerberus
-  doctor` SHALL NOT report clean; WHEN agy is not in use, it SHALL report nothing of agy" (tests: agy
+  same command or path"; "WHEN agy is in use and no enabled hook in its user hooks file registers `cerberus
+  hook antigravity` for one of `run_command`, `read_file`, `write_file` and `edit_file`, or the file is
+  missing, unreadable or not a JSON object, `cerberus doctor` SHALL NOT report clean; WHEN agy is not in
+  use, its report SHALL have no `antigravity_hook` key" (tests: agy
   payloads recorded from the installed agy with their paths substituted, one per clause; the deployed
   registration form, verbatim with its paths substituted (AGENTS.md); a matcher `*`, an empty one, an
   alternation and one selecting only `run_command`; `hook claude-code` in agy's file, which SHALL NOT
-  count; a disabled hook; malformed events: `toolCall` not an object, `args` not an object, a path that is
-  not a string) — depends on: SP-T9
+  count; a disabled hook alone, and beside an enabled one; an omitted matcher; malformed events: `toolCall`
+  not an object, `args` not an object, a path that is not a string; a file event carrying a harmless
+  `Path` and a protected `TargetFile`; a `grep_search` with no path and no `cwd`) — depends on: SP-T9
 - SP-T14: Deploy the Antigravity mode — implements PR9 — acceptance: (a) dotfiles: the hook registered in
   agy's user hooks file in the work context, landed by a pull request, with `cerberus doctor` reporting
   clean; (b) live, in a fresh agy session on the operator's machine, VPN up: the direct command-line client
