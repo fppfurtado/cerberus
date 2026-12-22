@@ -157,7 +157,12 @@ Checks custody and deployment without printing a secret, and exits `1` when anyt
   unset) and the managed settings file: whether a registered command runs `cerberus hook claude-code` under a
   matcher that selects each tool below; not clean when a pair is missing, when either scope sets
   `disableAllHooks: true`, or when managed settings set `allowManagedHooksOnly: true` while the hook is
-  registered in user settings.
+  registered in user settings;
+- where agy (Antigravity's CLI) is in use (`agy` on `PATH`, or `~/.gemini/config/`), the Antigravity hook's
+  registration, under `antigravity_hook`: whether an enabled hook in `~/.gemini/config/hooks.json` runs
+  `cerberus hook antigravity` under a matcher that selects each of `run_command`, `read_file`,
+  `write_file` and `edit_file`; not clean when one is missing or the file is missing or unreadable. The key
+  is absent when agy is not in use.
 
 It also lists, under `hook_match_naming_protected_paths`, each bare `hook_match` name (no `/`) of a path the
 hook already protects (a holder's file or directory). That does not make the report unclean: the path rule
@@ -209,6 +214,30 @@ Register it for the pre-tool event on `Bash|Read|Edit|Write|NotebookEdit|Grep` a
 
 A guarded form that stays quiet when the binary is absent also counts for `doctor`:
 `test -x <bin> || exit 0; exec <bin> hook claude-code`.
+
+### `cerberus hook antigravity`
+
+The same rules for Antigravity (`agy`): it reads agy's pre-tool event and answers in agy's format,
+`{"decision": "deny", "reason": …}` or `{}` (agy parses stdout strictly). It serves `run_command` as the
+shell, `read_file`, `write_file`, `edit_file` and their older names (`view_file`, `write_to_file`,
+`replace_file_content`, `multi_replace_file_content`) as the file tools, checking every path the call
+carries, and `grep_search` where a runner exposes it. There is no failed-command pointer: agy tells a hook
+nothing about a shell command's failure, so a script file that holds a declared host fails at the server
+without it.
+
+Register it in agy's user hooks file (`~/.gemini/config/hooks.json`):
+
+```json
+{
+  "cerberus": {
+    "PreToolUse": [{"matcher": "*",
+                    "hooks": [{"type": "command", "command": "cerberus hook antigravity", "timeout": 10}]}]
+  }
+}
+```
+
+A guarded form prints `{}` when the binary is absent and also counts for `doctor`:
+`test -x <bin> || { echo '{}'; exit 0; }; exec <bin> hook antigravity`.
 
 ## Refusals
 

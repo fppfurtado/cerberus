@@ -96,7 +96,7 @@ def _connections(_: argparse.Namespace) -> int:
 def _hook(args: argparse.Namespace) -> int:
     from cerberus import hook
 
-    return hook.main()
+    return hook.main(harness=args.harness)
 
 
 def _doctor(_: argparse.Namespace) -> int:
@@ -135,7 +135,7 @@ def main(argv: list[str] | None = None) -> int:
         run=_connections
     )
     hook = commands.add_parser("hook", help="harness hooks")
-    hook.add_argument("harness", choices=("claude-code",))
+    hook.add_argument("harness", choices=("claude-code", "antigravity"))
     hook.set_defaults(run=_hook)
 
     commands.add_parser("doctor", help="credential custody and deployment checks").set_defaults(

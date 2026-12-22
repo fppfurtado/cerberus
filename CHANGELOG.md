@@ -4,6 +4,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); ver
 [Semantic Versioning](https://semver.org/). The contract each version builds is
 [`specs/sensitive-database-source.spec.md`](specs/sensitive-database-source.spec.md).
 
+## [Unreleased]
+
+Builds Spec v1.9.
+
+### Added
+
+- `cerberus hook antigravity`: the hook's rules for Antigravity (`agy`) sessions, reading agy's pre-tool
+  event and answering in its format (#33).
+- `doctor`: where agy is in use, reports the Antigravity hook's registration in
+  `~/.gemini/config/hooks.json` under `antigravity_hook` (#33).
+
 ## [0.2.0] - 2026-12-12
 
 Builds Spec v1.8 (v1.6, v1.7 and v1.8 since 0.1.0).
