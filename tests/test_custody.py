@@ -34,7 +34,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     if found:
         own = tmp_path / "cerberus-bin"
         own.mkdir()
-        (own / "cerberus").symlink_to(found)
+        (own / "cerberus").symlink_to(Path(found).resolve())  # a relative PATH entry would dangle
         path.insert(0, str(own))
     monkeypatch.setenv("PATH", os.pathsep.join(path))
     return home
