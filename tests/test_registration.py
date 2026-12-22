@@ -280,3 +280,17 @@ def test_agy_entries_of_the_wrong_type_are_skipped(agy_home: Path) -> None:
             **agy_hooks()}
     write(agy_home / "hooks.json", data)
     assert registration.agy_report()["ok"]
+
+
+def test_agy_on_path_with_no_home_is_not_ok_and_names_the_cause(claude_dir: Path, monkeypatch) -> None:
+    """Correctness read of #34: no home directory and agy on PATH used to raise out of doctor."""
+    bin_dir = Path(registration.shutil.which("cerberus")).parent
+    (bin_dir / "agy").write_text("#!/bin/sh\n")
+    (bin_dir / "agy").chmod(0o755)
+
+    def no_home() -> Path:
+        raise RuntimeError("Could not determine home directory.")
+
+    monkeypatch.setattr(registration.Path, "home", staticmethod(no_home))
+    report = registration.agy_report()
+    assert report["ok"] is False and "no home directory" in report["problems"][0]

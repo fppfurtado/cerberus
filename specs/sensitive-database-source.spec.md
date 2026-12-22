@@ -428,11 +428,12 @@ rolled back, so no commit lands without its record and no refusal follows a comm
   path denies the call; a relative path resolves against the event's `cwd`, and with no string `cwd` the event is one the hook
   cannot read. A file-tool event that carries none of the three keys, or only empty strings, gets `{}`,
   as a Claude Code file tool with no path gets no answer (a key agy renames is the Risk below). A search's path is every one of
-  `args.SearchPath` and `args.Path` it carries, else the event's `cwd`; with none of them it is an event
-  the hook cannot read. A denial is `{"decision": "deny", "reason": "<the same
+  `args.SearchPath` and `args.Path` it carries, else the event's `cwd`; with none of them, or with a
+  relative one and no string `cwd`, it is an event the hook cannot read. A denial is `{"decision": "deny", "reason": "<the same
   reason>"}` on stdout with exit 0; no answer is `{}`, because agy parses stdout strictly and logs
   anything else as a hook failure. An event the hook cannot read follows the rule above with agy's terms:
-  a `toolCall` or `args` that is not an object, a path or command that is not a string, or no tool name,
+  a `toolCall` or `args` that is not an object (absent or `null` included), a path or command that is
+  not a string, or no tool name,
   on a `PreToolUse` event for a tool this mode serves or whose name it cannot read, is denied; any other
   event gets `{}`. The failed-tool pointer has no Antigravity form: agy's `PostToolUse` for a shell
   command that exits non-zero carries no failure (an empty `error`, measured), and a user hook there can

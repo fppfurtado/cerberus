@@ -341,9 +341,7 @@ def _agy_events(event: dict) -> list[dict]:
     if tool is None:
         return []
     args = call.get("args")
-    if args is None:
-        args = {}
-    if not isinstance(args, dict):
+    if not isinstance(args, dict):  # absent or null is not an object either (Spec v1.9)
         raise _Unreadable("toolCall.args is not an object")
     cwd = event.get("cwd") if isinstance(event.get("cwd"), str) else None
     base = {"hook_event_name": "PreToolUse", "tool_name": tool, "cwd": cwd}
@@ -353,7 +351,10 @@ def _agy_events(event: dict) -> list[dict]:
             raise _Unreadable("CommandLine is not a string")
         return [{**base, "tool_input": {"command": command or ""}}]
     if tool == "Grep":
-        paths = _agy_strings(args, _AGY_SEARCH_KEYS) or ([cwd] if cwd else [])
+        paths = _agy_strings(args, _AGY_SEARCH_KEYS)
+        if any(not (config.expand(p) or Path(p)).is_absolute() for p in paths) and not cwd:
+            raise _Unreadable("a relative path and no working directory")
+        paths = paths or ([cwd] if cwd else [])
         if not paths:
             raise _Unreadable("no search path and no working directory")
         return [{**base, "tool_input": {"path": p}} for p in paths]

@@ -195,8 +195,12 @@ def agy_report() -> dict[str, object] | None:
     """The Antigravity registration, or None when agy is not in use (Spec v1.9)."""
     if not agy_in_use():
         return None
-    path = agy_config_dir() / "hooks.json"
     problems: list[str] = []
+    try:
+        path = agy_config_dir() / "hooks.json"
+    except (RuntimeError, KeyError):
+        problems.append("no home directory, so agy's hooks file (~/.gemini/config/hooks.json) cannot be located")
+        return {"ok": False, "registered": dict.fromkeys(AGY_REQUIRED, False), "problems": problems}
     hooks, err = _read(path)
     if err:
         problems.append(err)

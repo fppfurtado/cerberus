@@ -658,3 +658,17 @@ def test_agy_input_that_is_not_an_object_gets_an_empty_object(home, payload) -> 
 def test_agy_the_shell_cwd_argument_is_neither_used_nor_checked(home) -> None:
     event = agy_call("run_command", {"CommandLine": "cat notes.txt", "Cwd": 7})
     assert agy_hook(event) == (0, {}, "")
+
+
+# Correctness read of #34: null or absent args, a relative search with no cwd.
+@pytest.mark.parametrize("event", [
+    agy_call("read_file", None),
+    {**AGY_COMMON, "toolCall": {"id": "c", "name": "read_file"}},
+    {k: v for k, v in agy_call("grep_search", {"SearchPath": ".config"}).items() if k != "cwd"},
+], ids=["args-null", "args-absent", "relative-search-no-cwd"])
+def test_agy_review_unreadable_shapes_are_denied(home, event) -> None:
+    assert "could not check" in agy_denial(agy_hook(event))
+
+
+def test_agy_relative_search_resolves_against_the_event_cwd(home) -> None:
+    agy_denial(agy_hook(agy_call("grep_search", {"SearchPath": ".config"}, cwd=str(home))))
